@@ -26,6 +26,7 @@ struct Ue5ProfileRuntimeOptions {
     std::string game_id{"sp"};
     HMODULE game_module{};
     CoreMemoryServices memory_services;
+    std::shared_ptr<HookManager> hooks;
     std::chrono::milliseconds section_readiness_timeout{};
     std::chrono::milliseconds section_readiness_poll_interval{std::chrono::milliseconds(50)};
     std::function<void(std::uint32_t thread_id, double duration_micros)>

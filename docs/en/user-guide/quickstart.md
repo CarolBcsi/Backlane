@@ -27,7 +27,7 @@ The main management interface always has three main navigation entries:
 > The main management window has no close button, so you cannot lose the entry point for opening the platform again. `Insert` collapses or expands unlocked menus and also recovers a main window that closed abnormally; the lock button in the title bar keeps a single window expanded.
 
 > [!IMPORTANT]
-> The first time the interface appears it shows a **Before you start** card. Plugin features unlock only after you tick **I have read and accept these notes** and press **Accept and continue**; **Not now** closes the interface and the card returns on the next open. The acceptance is written to `interface.notice_accepted_version` in `Backlane\config\platform-settings.json`.
+> The notice appears automatically each time Backlane starts. On the first start, scroll to the end of the text; on every start, answer the three-choice question and press **Accept and continue** to enter the interface.
 >
 > The text lives in `Backlane\notices\first-run.en-US.md` (`first-run.zh-CN.md` for Chinese) and supports `#`/`##` headings, `-` lists, `**bold**`, `[label](link)` and `---`; `{version}` is replaced with the notice version.
 

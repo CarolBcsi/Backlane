@@ -1,4 +1,5 @@
 {
+  "$comment": "AUTO-GENERATED from shared schemas/templates/build-profile.schema.json.in - DO NOT EDIT DIRECTLY",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://backlane.local/schemas/build-profile.schema.json",
   "title": "Backlane build profile",

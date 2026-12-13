@@ -1,12 +1,10 @@
 #pragma once
 
 #include "backlane/service_graph.hpp"
-
-#include <string>
+#include <abc/service_graph_diagnostics.hpp>
 
 namespace backlane {
 
-[[nodiscard]] std::string SerializeServiceGraphSnapshotJson(
-    const ServiceGraphSnapshot& snapshot);
+using abc::SerializeServiceGraphSnapshotJson;
 
 }  // namespace backlane

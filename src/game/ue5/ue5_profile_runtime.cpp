@@ -509,7 +509,11 @@ class Ue5ProfileRuntime::Impl final {
 public:
     explicit Impl(Ue5ProfileRuntimeOptions options)
         : options_(std::move(options)),
-          memory_(std::make_shared<LiveSymbolMemory>(options_.memory_services)) {
+          memory_(std::make_shared<LiveSymbolMemory>(options_.memory_services, options_.hooks)) {
+        if (!options_.hooks) {
+            options_.hooks = std::make_shared<HookManager>(CreateMinHookBackend());
+            memory_ = std::make_shared<LiveSymbolMemory>(options_.memory_services, options_.hooks);
+        }
         options_.runtime_root = std::filesystem::absolute(options_.runtime_root);
         if (!options_.profile_directory.is_absolute()) {
             options_.profile_directory = options_.runtime_root / options_.profile_directory;
@@ -572,6 +576,7 @@ public:
         }
         try {
             process_event_hook_ = std::make_unique<Ue5ProcessEventHook>(
+                options_.hooks,
                 [weak = std::weak_ptr<Ue5Adapter>(adapter_)](
                     const std::uintptr_t object,
                     const std::uintptr_t function,
@@ -618,6 +623,7 @@ public:
         }
         try {
             actor_process_event_hook_ = std::make_unique<Ue5ActorProcessEventHook>(
+                options_.hooks,
                 [weak = std::weak_ptr<Ue5Adapter>(adapter_),
                   invoker = process_event_invoker_](
                     const std::uintptr_t object,
@@ -669,7 +675,7 @@ public:
                 // rejects every later attempt, so rebuild the object now and then.
                 if (!tick_hook_ || tick_retry_attempts_ % kTickRetryRebuildAfter == 0) {
                     tick_hook_.reset();
-                    tick_hook_ = std::make_unique<GameTickHook>(MakeTickCallback());
+                    tick_hook_ = std::make_unique<GameTickHook>(options_.hooks, MakeTickCallback());
                 }
                 ++tick_retry_attempts_;
                 if (!tick_hook_->Start(reinterpret_cast<void*>(tick_retry_target_))) {
@@ -841,7 +847,7 @@ public:
                 resolution_->FeatureAvailable(kUe5ActorProcessEventFeature)),
             process_event_invoker,
             profile_ ? CreateUe5ObjectLookup(*profile_, *resolution_, *memory_)
-                      : Ue5Adapter::ObjectLookup{});
+                      : Ue5Adapter::ObjectLookup{}, options_.hooks);
         bool hook_ready{};
         const auto* tick = resolution_->FindSymbol("ue5.GameTick");
         if (tick != nullptr && tick->Available() &&
@@ -850,7 +856,7 @@ public:
                 tick_evidence_gate_ = std::make_shared<TickEvidenceObserverGate>(
                     options_.tick_evidence_observer);
             }
-            tick_hook_ = std::make_unique<GameTickHook>(MakeTickCallback());
+            tick_hook_ = std::make_unique<GameTickHook>(options_.hooks, MakeTickCallback());
             hook_ready = tick_hook_->Start(reinterpret_cast<void*>(tick->address));
             if (!hook_ready) {
                 // Keep the target so a later maintenance pass can install the hook without
@@ -934,8 +940,7 @@ public:
                     "optional outgoing transform metadata capability unavailable: exact ABI gate failed");
             } else {
                 try {
-                    auto probe = std::make_unique<Ue5OutboundBitCountProbe>(
-                        CreateMinHookBackend());
+                    auto probe = std::make_unique<Ue5OutboundBitCountProbe>(options_.hooks);
                     if (!probe->Start(reinterpret_cast<void*>(target->address))) {
                         diagnostics_.push_back("outgoing transform metadata probe activation failed");
                     } else {
@@ -1078,27 +1083,8 @@ public:
     }
 
     std::vector<HookRecordView> Hooks() const {
-        std::scoped_lock lock(mutex_);
-        std::vector<HookRecordView> hooks;
-        if (tick_hook_) hooks = tick_hook_->Snapshot();
-        if (process_event_hook_) {
-            auto process_event_hooks = process_event_hook_->Snapshot();
-            hooks.insert(
-                hooks.end(),
-                std::make_move_iterator(process_event_hooks.begin()),
-                std::make_move_iterator(process_event_hooks.end()));
-        }
-        if (actor_process_event_hook_) {
-            auto actor_process_event_hooks = actor_process_event_hook_->Snapshot();
-            hooks.insert(
-                hooks.end(),
-                std::make_move_iterator(actor_process_event_hooks.begin()),
-                std::make_move_iterator(actor_process_event_hooks.end()));
-        }
-
-        return hooks;
+        return options_.hooks ? options_.hooks->Snapshot() : std::vector<HookRecordView>{};
     }
-
     std::string ExecuteReflectionQuery(const std::string_view request) const {
         std::optional<BuildProfile> profile;
         std::shared_ptr<const ProfileResolutionSnapshot> resolution;

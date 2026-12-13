@@ -1,3 +1,4 @@
+/* AUTO-GENERATED from ABCFramework/sdk/templates/services/mods.h.in - DO NOT EDIT DIRECTLY */
 #pragma once
 #include "backlane/sdk/base.h"
 #define BACKLANE_MODS_SERVICE_V1_ID "backlane.mods"
@@ -21,6 +22,11 @@ typedef struct BacklaneModEntryV1 {
     // Optional tail: the directory containing this mod, relative to ~mods, with '/' separators.
     // Empty for a mod directly under ~mods. Preserves the original folder name casing.
     BacklaneStringViewV1 parent_folder;
+#if 0
+    // Optional tail. Changes when the source directory or container set changes.
+    // Compare only within this service lifetime. Zero means unavailable.
+    uint64_t catalog_revision;
+#endif
 } BacklaneModEntryV1;
 typedef int (BACKLANE_CALL *BacklaneModVisitorV1)(void* user, const BacklaneModEntryV1* entry);
 typedef int (BACKLANE_CALL *BacklaneModAssetVisitorV1)(void* user, BacklaneStringViewV1 package_path);
@@ -52,6 +58,8 @@ typedef struct BacklaneModsServiceV1 {
         BacklaneModAssetVisitorV1 visitor, void* visitor_user, BacklaneGenerationHandleV1* transaction);
     // Game only, after the requested old world has ended actors: swaps the prepared
     // containers without schema-retention overlays. Caller retires package names first.
+    // UNAVAILABLE / NOT_FOUND reject before mutation, so restore the retired names.
+    // FAILED can mean a partial swap. CONFLICT indicates an already committed token.
     BacklaneStatusV1 (BACKLANE_CALL *commit_world_reload)(void* user, BacklaneGenerationHandleV1 transaction);
     // Any thread: releases an unused/completed transaction. After commit, subsequent
     // selection changes remain staged until the next full world reload in this process.
