@@ -1,3 +1,4 @@
+/* AUTO-GENERATED from ABCFramework/sdk/templates/services/interop.h.in - DO NOT EDIT DIRECTLY */
 #pragma once
 
 #include "backlane/sdk/base.h"
@@ -159,6 +160,112 @@ typedef struct BacklanePatchServiceV1 {
     BacklaneStatusV1 (BACKLANE_CALL *release)(
         void* user, BacklaneGenerationHandleV1 handle);
 } BacklanePatchServiceV1;
+
+#ifdef __cplusplus
+}
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+#define BACKLANE_HOOK_SERVICE_V2_ID      BACKLANE_HOOK_SERVICE_V1_ID
+#define BACKLANE_HOOK_SERVICE_V2_VERSION 2u
+
+typedef enum BacklaneHookKindV2 {
+    BACKLANE_HOOK_V2_FUNCTION      = 1, /* Inline code hook at target (FollowJmp unless NO_FOLLOW_JMP) */
+    BACKLANE_HOOK_V2_IAT           = 2, /* PE IAT slot hook: target_module + import_module + symbol_name/ordinal */
+    BACKLANE_HOOK_V2_EXPORT        = 3, /* DLL export: module_name + symbol_name -> GetProcAddress -> FollowJmp */
+    BACKLANE_HOOK_V2_VTABLE_SLOT   = 4, /* Direct 8-byte function pointer variable / vtable entry slot at target */
+    BACKLANE_HOOK_V2_OBJECT_VTABLE = 5, /* Per-object shadow VTable: target=object*, vtable_index, vtable_method_count */
+    BACKLANE_HOOK_V2_SIGNATURE     = 6  /* Resolve pattern in module_name/section_name -> FollowJmp (Lifecycle/Worker only, requires interop-signature) */
+} BacklaneHookKindV2;
+
+typedef enum BacklaneHookFlagsV2 {
+    BACKLANE_HOOK_FLAG_V2_NONE          = 0u,
+    BACKLANE_HOOK_FLAG_V2_START_ENABLED = 1u << 0, /* Default is DISABLED (Dalamud-style, eliminates startup race) */
+    BACKLANE_HOOK_FLAG_V2_NO_FOLLOW_JMP = 1u << 1  /* Do not resolve JMP/thunk chains for FUNCTION/EXPORT/SIGNATURE */
+} BacklaneHookFlagsV2;
+
+/* Higher priority runs OUTERMOST (intercepts call earlier, observes return value later).
+ * Equal priority breaks ties in FIFO registration order. */
+typedef enum BacklaneHookPriorityV2 {
+    BACKLANE_HOOK_PRIORITY_V2_LOWEST  = -1000,
+    BACKLANE_HOOK_PRIORITY_V2_LOW     = -100,
+    BACKLANE_HOOK_PRIORITY_V2_NORMAL  = 0,
+    BACKLANE_HOOK_PRIORITY_V2_HIGH    = 100,
+    BACKLANE_HOOK_PRIORITY_V2_HIGHEST = 1000
+} BacklaneHookPriorityV2;
+
+typedef struct BacklaneHookSpecV2 {
+    uint32_t struct_size;
+    uint32_t kind;                 /* BacklaneHookKindV2 */
+    uint32_t flags;                /* BacklaneHookFlagsV2 bitmask */
+    int32_t  priority;             /* Clamped to [-1000, 1000] for plugins; host reserves outside range */
+    uintptr_t target;              /* FUNCTION: code addr; VTABLE_SLOT: void** slot addr; OBJECT_VTABLE: object* */
+    void* detour;                  /* Required plugin detour function pointer */
+    BacklaneStringViewV1 label;     /* Required safe token identifying this hook */
+    BacklaneStringViewV1 module_name;   /* EXPORT/SIGNATURE: target DLL; IAT: host module (empty = main exe) */
+    BacklaneStringViewV1 secondary_name;/* IAT: imported DLL name; SIGNATURE: PE section name (e.g. ".text") */
+    BacklaneStringViewV1 symbol_or_pattern; /* EXPORT/IAT: symbol name; SIGNATURE: IDA byte pattern */
+    uint32_t ordinal_or_index;     /* IAT: hint/ordinal (0 if by name); OBJECT_VTABLE: vtable method index */
+    uint32_t vtable_method_count;  /* OBJECT_VTABLE: total virtual methods in vtable (required > ordinal_or_index) */
+} BacklaneHookSpecV2;
+
+typedef struct BacklaneHookInfoV2 {
+    uint32_t struct_size;
+    uint32_t kind;                 /* Resolved BacklaneHookKindV2 */
+    uint32_t flags;                /* Output flags (e.g. bit 0 = currently enabled) */
+    uint32_t chain_index;          /* 0-based position in target chain at creation time */
+    uintptr_t resolved_target;     /* Canonical target address after FollowJmp / symbol / IAT / signature resolution */
+    uintptr_t original;            /* Immutable host next_stub callable pointer: invokes next hook in chain or raw original */
+    BacklaneGenerationHandleV1 handle;
+} BacklaneHookInfoV2;
+
+typedef struct BacklaneHookStateV2 {
+    uint32_t struct_size;
+    uint32_t enabled;              /* 0 = disabled, 1 = enabled */
+    uint32_t chain_index;          /* Current 0-based position among active hooks (UINT32_MAX if disabled) */
+    uint32_t chain_length;         /* Total logical hooks currently attached to this target */
+    int32_t  priority;
+    uint32_t reserved;
+    uint64_t in_flight;            /* Approximate live in-flight callback count */
+    uintptr_t resolved_target;
+} BacklaneHookStateV2;
+
+typedef struct BacklaneHookServiceV2 {
+    /* V1 binary-compatible prefix */
+    uint32_t struct_size;
+    uint32_t service_version;      /* BACKLANE_HOOK_SERVICE_V2_VERSION (2u) */
+    void* user;
+    BacklaneStatusV1 (BACKLANE_CALL *create)(
+        void* user,
+        const BacklaneHookRequestV1* request,
+        uintptr_t* original,
+        BacklaneGenerationHandleV1* handle);
+    BacklaneStatusV1 (BACKLANE_CALL *release)(
+        void* user, BacklaneGenerationHandleV1 handle);
+    BacklaneStatusV1 (BACKLANE_CALL *begin_callback)(
+        void* user,
+        BacklaneGenerationHandleV1 hook,
+        BacklaneGenerationHandleV1* callback_lease);
+    BacklaneStatusV1 (BACKLANE_CALL *end_callback)(
+        void* user, BacklaneGenerationHandleV1 callback_lease);
+
+    /* V2 additions */
+    BacklaneStatusV1 (BACKLANE_CALL *create_v2)(
+        void* user,
+        const BacklaneHookSpecV2* spec,
+        BacklaneHookInfoV2* info);
+    BacklaneStatusV1 (BACKLANE_CALL *enable)(
+        void* user, BacklaneGenerationHandleV1 handle);
+    BacklaneStatusV1 (BACKLANE_CALL *disable)(
+        void* user, BacklaneGenerationHandleV1 handle);
+    BacklaneStatusV1 (BACKLANE_CALL *state)(
+        void* user, BacklaneGenerationHandleV1 handle, BacklaneHookStateV2* out_state);
+    /* Read memory with pristine pre-hook bytes overlaid by the host. */
+    BacklaneStatusV1 (BACKLANE_CALL *read_original_bytes)(
+        void* user, uintptr_t address, BacklaneMutableByteSpanV1 destination);
+} BacklaneHookServiceV2;
 
 #ifdef __cplusplus
 }

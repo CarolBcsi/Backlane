@@ -1,3 +1,4 @@
+/* AUTO-GENERATED from ABCFramework/sdk/templates/services/ui.h.in - DO NOT EDIT DIRECTLY */
 #pragma once
 #include "backlane/sdk/base.h"
 
@@ -75,6 +76,7 @@ typedef enum BacklaneUiFrameStateV1 {
     BACKLANE_UI_FRAME_V1_WANT_TEXT_INPUT = 1u << 5u
 } BacklaneUiFrameStateV1;
 
+#if 1
 // Current child/table content area and scaled widget geometry, valid during on_draw.
 typedef struct BacklaneUiLayoutMetricsV1 {
     uint32_t struct_size;
@@ -91,6 +93,7 @@ typedef struct BacklaneUiLayoutMetricsV1 {
     float cell_padding_y;
     float tab_bar_trailing_height;
 } BacklaneUiLayoutMetricsV1;
+#endif
 
 typedef enum BacklaneUiTextInputFlagsV1 {
     BACKLANE_UI_TEXT_INPUT_V1_NONE = 0,
@@ -300,7 +303,7 @@ typedef struct BacklaneUiServiceV1 {
     int (BACKLANE_CALL *overlay_glass_ring_sector)(
         void* user, float center_x, float center_y, float inner_radius, float outer_radius,
         float angle_start, float angle_end, const BacklaneUiGlassStyleV1* style);
-    // Appends a batch below host plugin windows. Valid during on_draw and on_overlay.
+    // Appends a batch below host plugin windows. Valid during plugin rendering callbacks.
     int (BACKLANE_CALL *draw_screen_primitives)(
         void* user, const BacklaneUiScreenPrimitiveV1* primitives,
         size_t count);
@@ -311,12 +314,20 @@ typedef struct BacklaneUiServiceV1 {
     int (BACKLANE_CALL *button_selected)(
         void* user, BacklaneStringViewV1 label, float width, float height,
         int selected, int enabled);
+#if 1
     // Optional append-only. Returns zero for an undersized output structure.
     int (BACKLANE_CALL *get_layout_metrics)(void* user, BacklaneUiLayoutMetricsV1* metrics);
     // Text on the same background layer as draw_screen_primitives, below plugin windows.
     void (BACKLANE_CALL *draw_screen_text)(
         void* user, float x, float y, BacklaneStringViewV1 text,
         uint32_t color_rgba, float font_size);
+#endif
+#if 0
+    // Optional on_draw opt-in for a non-interactive item (e.g. a texture).
+    // Claims its rectangle without drawing or advancing layout. The caller
+    // supplies a stable ID unique in the current window. Returns 1 on press.
+    int (BACKLANE_CALL *button_over_last_item)(void* user, BacklaneStringViewV1 id);
+#endif
 } BacklaneUiServiceV1;
 
 #ifdef __cplusplus

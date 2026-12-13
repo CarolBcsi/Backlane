@@ -1,3 +1,4 @@
+/* AUTO-GENERATED from ABCFramework/sdk/templates/plugin.h.in - DO NOT EDIT DIRECTLY */
 #pragma once
 #include "backlane/sdk/base.h"
 #include "backlane/sdk/services/ui.h"
@@ -21,10 +22,12 @@ typedef struct BacklanePluginDescriptorV1 {
     void (BACKLANE_CALL *on_unload)(void* plugin_context);
     void (BACKLANE_CALL *on_update)(void* plugin_context, double delta_seconds);
     BacklanePluginRenderCallbackV1 on_draw;
+#if 1
     // Persistent game-window overlay. Runs every render frame while started,
     // including while the plugin catalog window is closed. Do not create UI
     // windows here; use draw_screen_primitives or other draw-only operations.
     BacklanePluginRenderCallbackV1 on_overlay;
+#endif
 } BacklanePluginDescriptorV1;
 typedef BacklaneStatusV1 (BACKLANE_CALL *BacklanePluginEntryV1Fn)(BacklanePluginDescriptorV1* descriptor);
 #ifdef __cplusplus

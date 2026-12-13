@@ -111,7 +111,7 @@ BacklaneStatusV1 (BACKLANE_CALL *resolve_batch)(
 
 ## `backlane.interop.hook`
 
-- **ID**：`"backlane.interop.hook"` · **版本** 1 · **capability** `interop-hook`
+- **ID**：`"backlane.interop.hook"` · **版本** 1 / 2 · **capability** `interop-hook`
 
 同一 plugin generation 可對不同函式建立多個 function hook
 
@@ -152,6 +152,22 @@ typedef struct BacklaneHookServiceV1 {
 > `BACKLANE_HOOK_V1_FUNCTION` 為主，有 Owner 的 HookManager 只啟停並回收自身 hook，不使用全域開關
 
 ---
+
+### 版本 2：多 Hook 與明確啟停
+
+查詢版本 2 回傳 `BacklaneHookServiceV2`，V1 前綴和所有既有 V1 佈局保持相容
+`create_v2` 預設停用，寫出 `BacklaneHookInfoV2` 後由插件呼叫 `enable`；`disable` 冪等
+同一目標的宿主和插件共用一個實體錨點，按優先順序由高至低、同優先順序按註冊先後串成呼叫鏈
+`original` 是穩定的下一節點入口，不按順序停用或釋放其他插件後仍可呼叫
+插件優先順序範圍為 `[-1000, 1000]`，回呼內釋放自身回傳 `CONFLICT`
+
+V2 支援函式、匯出、IAT、函式指標槽、物件影子虛擬函式表與簽名目標
+簽名目標額外要求 `interop-signature`，且只允許在 Lifecycle / Worker 回呼中建立
+`read_original_bytes` 回傳疊加原始序言的位元組；簽名掃描和 SDK `ProfileSnapshot` 使用同一原始位元組視圖
+
+C++20 插件可包含 `<backlane/sdk/hook.hpp>`，使用 `HookProvider`、`Hook<Signature>` 和
+`EnterCallback()` 守衛管理所有權與租約；初始化插件狀態之後再呼叫 `Enable()`
+停止時關閉回呼來源、排空執行中的呼叫；執行緒尚未離開插件映像時保留並隔離該 generation
 
 ## `backlane.interop.patch`
 

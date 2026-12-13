@@ -753,6 +753,7 @@ std::atomic<std::shared_ptr<const AhudBinding>> ahud_binding;
 std::atomic_bool ahud_demand{};
 std::atomic_uint64_t ahud_frame_count{};
 std::atomic_uint64_t ahud_process_event_call_count{};
+std::shared_ptr<HookManager> hooks;
 std::unique_ptr<Ue5StreamingSourceOverride> streaming_source_override;
 mutable std::unordered_map<std::uint32_t, std::string> name_snapshot_cache;
 bool framework_hook_ready{};
@@ -3795,7 +3796,7 @@ static BacklaneStatusV1 BACKLANE_CALL WorldSnapshot(
                           "PlayerController streaming source is unavailable");
         }
         if (streaming_source_override == nullptr) {
-            streaming_source_override = std::make_unique<Ue5StreamingSourceOverride>();
+            streaming_source_override = std::make_unique<Ue5StreamingSourceOverride>(hooks);
         }
         if (!streaming_source_override->Install(live.controller, streaming_source)) {
             return Status(BACKLANE_STATUS_V1_FAILED,
@@ -4897,8 +4898,10 @@ Ue5Adapter::Ue5Adapter(
     AdapterServiceRegistry& services,
     FeatureLayoutValidatorRegistry feature_layout_validators,
     ProcessEventInvoker process_event_invoker,
-    ObjectLookup object_lookup)
+    ObjectLookup object_lookup,
+    std::shared_ptr<HookManager> hooks)
     : state_(std::make_shared<State>()) {
+    state_->hooks = hooks ? std::move(hooks) : std::make_shared<HookManager>(CreateMinHookBackend());
     state_->fingerprint = std::move(fingerprint);
     state_->profile = std::move(profile);
     state_->resolution = std::move(resolution);

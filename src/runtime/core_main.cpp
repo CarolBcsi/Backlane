@@ -10,9 +10,11 @@
 #include "backlane/pak_mod_catalog.hpp"
 #include "backlane/pak_mod_settings.hpp"
 #include "backlane/memory_files.hpp"
+#include "backlane/ue5_pak.hpp"
 #include "backlane/platform_settings.hpp"
 #include "backlane/repository_coordinator.hpp"
 #include "backlane/runtime_session.hpp"
+#include "backlane/runtime_dispatchers.hpp"
 #include "backlane/sdk/version.h"
 #include "backlane/service_graph.hpp"
 #include "backlane/service_graph_diagnostics.hpp"
@@ -59,6 +61,7 @@ namespace {
 
 
 struct CoreContext {
+    std::shared_ptr<backlane::HookManager> hooks;
     std::filesystem::path runtime_root;
     std::filesystem::path log_directory;
     ue5mem::AnalyzerConfig config;
@@ -96,6 +99,10 @@ std::string EscapeJson(std::string_view value);
 struct RuntimeControl {
     std::mutex mutex;
     backlane::CoreInstanceClaim process_claim;
+    std::shared_ptr<backlane::ResourceLedger> process_hook_ledger =
+        std::make_shared<backlane::ResourceLedger>();
+    std::shared_ptr<backlane::HookManager> process_hooks =
+        std::make_shared<backlane::HookManager>(backlane::CreateMinHookBackend(), process_hook_ledger);
     std::optional<bool> pak_compatibility_mode;
     // Cache routing and the signature gate remain patched across sessions in this process.
     // Keep the original validated binding with them; rescanning patched prologues cannot recover it.
@@ -475,6 +482,19 @@ DWORD InitializeCore(const std::shared_ptr<CoreContext>& context, std::stop_toke
             << logger_failure << '\n';
     }
 
+    context->hooks->SetErrorReporter([weak = std::weak_ptr<backlane::StructuredLogger>(context->logger)](
+        const backlane::HookBackendError& error) {
+        if (const auto logger = weak.lock()) {
+            backlane::LogDetails details;
+            details.event_id = "hook.backend_failure";
+            details.fields = {{"code", std::to_string(static_cast<unsigned>(error.code))},
+                {"ip", std::to_string(error.ip)}};
+            static_cast<void>(logger->Log(error.code == backlane::HookBackendError::Code::OwnershipLost
+                ? backlane::LogLevel::Warning : backlane::LogLevel::Error,
+                "hook", error.detail, std::move(details)));
+        }
+    });
+
     // Hosts go first: an upscaler host must install its swapchain/device hooks
     // before Unreal initializes graphics, and it must see an unpatched process.
     LoadHostPayloads(context);
@@ -660,10 +680,8 @@ DWORD PrepareDiagnosticPipe(
     if (stop_token.stop_requested()) return ERROR_CANCELLED;
     const auto pipe_name =
         ue5mem::BuildPipeName(context->config.pipe_prefix, GetCurrentProcessId());
-    auto analyzer = std::make_shared<const ue5mem::Analyzer>(
-        context->runtime_root,
-        context->config,
-        [context, services] {
+    abc::AnalyzerOptions analyzer_options;
+    analyzer_options.runtime_status = [context, services] {
             const auto graph = services.lock();
             std::string runtime = graph == nullptr
                 ? std::string("null")
@@ -685,26 +703,43 @@ DWORD PrepareDiagnosticPipe(
             runtime += ",\"repository\":" + repository +
                 ",\"plugin_diagnostics\":" + plugin_diagnostics + '}';
             return runtime;
-        },
-        context->memory_services,
-        [context] {
+        };
+    analyzer_options.memory_services = context->memory_services;
+    analyzer_options.profile_status = [context] {
             return context->profile_runtime == nullptr
                 ? std::string("{\"ok\":true,\"state\":\"no-profile\",\"symbols\":[],\"features\":[]}")
                 : context->profile_runtime->DiagnosticsJson();
-        },
-        [weak = std::weak_ptr<backlane::Ue5ProfileRuntime>(context->profile_runtime)](
+        };
+    analyzer_options.snapshot_key = "unreal";
+    analyzer_options.help_commands = {"ping", "status", "modules", "sections <module|.>", "regions <module|.>", "scan <module|.> <section> <pattern>", "xrefs <module|.> <target>", "ue", "ue actors <filter|*> [limit] [cursor]", "ue objects <filter|*> [limit] [cursor]", "ue functions <filter|*> [limit] [cursor]", "ue fname <id>", "ue ftext <address>", "ue combat", "ue buffs", "pak [status|reload|mount <path> [order]|release <id>|unmountall]", "read <address> <size<=1048576>", "write <address> <hex bytes>", "patch <address> <hex bytes>", "protect <address> <size> <r|rw|x|rx|rwx>", "alloc <size> [protection]", "free <address>", "chain <base> [offset ...]", "rip <instruction> <disp_offset> <instruction_size>", "ptr <address>", "f32 <address> [count]", "f64 <address> [count]", "snapshot [filename]"};
+    std::function<std::string(std::string_view)> reflection_query = [weak = std::weak_ptr<backlane::Ue5ProfileRuntime>(context->profile_runtime)](
             std::string_view arguments) {
             const auto runtime = weak.lock();
             return runtime == nullptr
                 ? std::string{"{\"ok\":false,\"error\":\"UE reflection queries are unavailable\"}"}
                 : runtime->ExecuteReflectionQuery(arguments);
-        },
-        [context](std::string_view arguments) {
+        };
+    analyzer_options.commands.push_back({"ue",
+        [query = std::move(reflection_query)](const abc::Analyzer& analyzer, std::string_view arguments) {
+            if (arguments.empty()) return analyzer.ProfileSnapshot();
+            if (!query) return std::string{"{\"ok\":false,\"error\":\"UE reflection queries are unavailable\"}"};
+            try { return query(arguments); }
+            catch (...) { return std::string{"{\"ok\":false,\"error\":\"UE reflection query failed\"}"}; }
+        }});
+    std::function<std::string(std::string_view)> pak_command = [context](std::string_view arguments) {
             const auto runtime = PakModRuntimeSnapshot(context);
             return runtime == nullptr
                 ? std::string{"{\"ok\":false,\"error\":\"pak mod runtime is unavailable\"}"}
                 : runtime->Execute(arguments);
-        });
+        };
+    analyzer_options.commands.push_back({"pak",
+        [command = std::move(pak_command)](const abc::Analyzer&, std::string_view arguments) {
+            if (!command) return std::string{"{\"ok\":false,\"error\":\"pak mod runtime is unavailable\"}"};
+            try { return command(arguments); }
+            catch (...) { return std::string{"{\"ok\":false,\"error\":\"pak mod command failed\"}"}; }
+        }});
+    auto analyzer = std::make_shared<const ue5mem::Analyzer>(context->runtime_root,
+        context->config, std::move(analyzer_options));
     auto pipe = std::make_shared<backlane::DiagnosticPipeService>(
         backlane::PipeServiceOptions{std::move(analyzer), pipe_name});
     const DWORD result = pipe->Prepare();
@@ -760,6 +795,7 @@ DWORD PrepareUe5Profile(
     options.game_id = context->config.game_id;
     options.game_module = context->game_module;
     options.memory_services = context->memory_services;
+    options.hooks = context->hooks;
     options.section_readiness_timeout = std::chrono::seconds(20);
 
 
@@ -853,8 +889,9 @@ DWORD PreparePakMods(
         // An owned FPakFile must be released using the same binding even during Profile shutdown.
         const std::weak_ptr<backlane::Ue5ProfileRuntime> weak_profile = context->profile_runtime;
         const auto memory_services = context->memory_services;
+        const auto process_hooks = context->hooks;
         const auto pinned_binding = context->pak_binding;
-        const auto bind = [weak_profile, memory_services, pinned_binding](backlane::Ue5PakBinding& binding) {
+        const auto bind = [weak_profile, memory_services, pinned_binding, process_hooks](backlane::Ue5PakBinding& binding) {
             // PakModRuntime serializes all binding consumers through its operation mutex.
             if (pinned_binding->Complete()) {
                 binding = *pinned_binding;
@@ -869,15 +906,15 @@ DWORD PreparePakMods(
             std::string error;
             // The memory view lets the binding reject a look-alike prologue before anything is
             // called: a wrong address here is a crash inside the engine, not a failed mount.
-            const backlane::LiveSymbolMemory memory(memory_services);
+            const backlane::LiveSymbolMemory memory(memory_services, process_hooks);
             if (!backlane::BindUe5Pak(*evidence.profile, *resolution, binding, error, &memory)) return false;
             *pinned_binding = binding;
             return true;
         };
-        options.resolve_pak_platform_file = [bind, memory_services]() -> std::uintptr_t {
+        options.resolve_pak_platform_file = [bind, memory_services, process_hooks]() -> std::uintptr_t {
             backlane::Ue5PakBinding binding{};
             if (!bind(binding)) return 0;
-            const backlane::LiveSymbolMemory memory(memory_services);
+            const backlane::LiveSymbolMemory memory(memory_services, process_hooks);
             return backlane::FindUe5PakPlatformFile(binding, memory);
         };
         const auto compatibility = std::make_shared<backlane::Ue5ModCompatibility>();
@@ -897,11 +934,11 @@ DWORD PreparePakMods(
         if (!compatibility_cache_root.ends_with(L'/')) compatibility_cache_root += L'/';
         const auto compatibility_base = options.engine_base_directory;
         const auto reload_baseline = [bind, memory_services, native_mod_root, compatibility_cache_root,
-            compatibility_base, path_key](const std::vector<std::filesystem::path>& candidates,
+            compatibility_base, path_key, process_hooks](const std::vector<std::filesystem::path>& candidates,
                 const std::filesystem::path& mod_directory) {
             backlane::Ue5PakBinding binding{};
             if (!bind(binding)) throw std::runtime_error("pak compatibility binding unavailable");
-            const backlane::LiveSymbolMemory memory(memory_services);
+            const backlane::LiveSymbolMemory memory(memory_services, process_hooks);
             const auto engine = backlane::FindUe5PakPlatformFile(binding, memory);
             const auto mounted = backlane::MountedUe5PakFiles(binding, engine, memory);
             if (!mounted) throw std::runtime_error("mounted game package baseline unavailable");
@@ -994,11 +1031,11 @@ DWORD PreparePakMods(
                 std::chrono::milliseconds::max());
             return invoke_result == ERROR_SUCCESS && unmounted;
         };
-        options.mounted_files = [bind, memory_services](const std::uintptr_t engine)
+        options.mounted_files = [bind, memory_services, process_hooks](const std::uintptr_t engine)
             -> std::optional<std::vector<backlane::Ue5MountedPakFile>> {
             backlane::Ue5PakBinding binding{};
             if (!bind(binding)) return std::nullopt;
-            return backlane::MountedUe5PakFiles(binding, engine, backlane::LiveSymbolMemory(memory_services));
+            return backlane::MountedUe5PakFiles(binding, engine, backlane::LiveSymbolMemory(memory_services, process_hooks));
         };
         options.release_container = [bind](const std::uintptr_t container) {
             backlane::Ue5PakBinding binding{};
@@ -1026,11 +1063,11 @@ DWORD PreparePakMods(
         // Unsigned mod containers are what this service exists for; the engine only accepts them
         // once the instance's signature requirement is cleared. Doing it here means the per-build
         // pattern in config/pak-signature-bypass.json is not on the critical path any more.
-        options.clear_signature_requirement = [bind, memory_services, context](
+        options.clear_signature_requirement = [bind, memory_services, context, process_hooks](
                                                  const std::uintptr_t engine) {
             backlane::Ue5PakBinding binding{};
             if (!bind(binding)) return false;
-            backlane::LiveSymbolMemory memory(memory_services);
+            backlane::LiveSymbolMemory memory(memory_services, process_hooks);
             const bool flag = backlane::ClearUe5PakSignatureRequirement(binding, engine, memory);
             // The flag only covers FPakPlatformFile; the game's own container gate still answers
             // `Missing signature` for an unsigned .utoc, so both have to be released together.
@@ -1109,7 +1146,7 @@ void StopPakMods(const std::shared_ptr<CoreContext>& context) noexcept {
     runtime->Stop();
     // The Core remains resident. Engine reads queued before Unmount may still need the cache
     // routing hook; Stop drains and detaches its session-owned reporting sink instead.
-    backlane::RemoveUe5PakSignatureVerificationBypass();
+    // Process-owned signature and cache hooks remain active across sessions.
 }
 
 std::string EscapeJson(std::string_view value) {
@@ -1183,7 +1220,7 @@ DWORD PreparePluginHost(
                 }
                 return static_cast<bool>(runtime->Dispatchers().Post(
                     domain, std::move(owner), generation, std::move(callback)));
-            });
+            }, std::unique_ptr<backlane::HookBackend>{}, context->hooks);
         plugins->SetTranslator(context->translator);
         if (context->telemetry) {
             plugins->SetUsageObserver([session = context->session, telemetry = context->telemetry](
@@ -1292,6 +1329,7 @@ DWORD StopPluginHost(
 DWORD RunPlatform(const std::shared_ptr<CoreContext>& context, std::stop_token stop_token) {
     if (stop_token.stop_requested() || !context->config.platform_enabled) return ERROR_SUCCESS;
     ue5mem::PlatformDiagnostics diagnostics;
+    diagnostics.hook_manager = context->hooks;
     diagnostics.translator = context->translator;
     diagnostics.runtime_root = context->runtime_root;
     diagnostics.log_file = context->runtime_root / L"backlane-platform.log";
@@ -1334,9 +1372,8 @@ DWORD RunPlatform(const std::shared_ptr<CoreContext>& context, std::stop_token s
             }
             return built;
         };
-    diagnostics.hooks = [weak = std::weak_ptr<backlane::Ue5ProfileRuntime>(context->profile_runtime)] {
-        const auto runtime = weak.lock();
-        return runtime ? runtime->Hooks() : std::vector<backlane::HookRecordView>{};
+    diagnostics.hooks = [hooks = context->hooks] {
+        return hooks ? hooks->Snapshot() : std::vector<backlane::HookRecordView>{};
     };
     diagnostics.retry_profile_hooks =
         [weak = std::weak_ptr<backlane::Ue5ProfileRuntime>(context->profile_runtime)] {
@@ -1425,11 +1462,11 @@ DWORD RunPlatform(const std::shared_ptr<CoreContext>& context, std::stop_token s
             const auto settings = weak.lock();
             return settings != nullptr && settings->RecordLastRoute(route);
         };
-    diagnostics.settings_record_notice =
+    diagnostics.settings_record_notice_scroll =
         [weak = std::weak_ptr<backlane::PlatformSettingsStore>(context->settings)](
             const std::uint32_t version) {
             const auto settings = weak.lock();
-            return settings != nullptr && settings->RecordNoticeAcceptance(version);
+            return settings != nullptr && settings->RecordNoticeScrollCompletion(version);
         };
     diagnostics.game_pump = [weak = context->session]() -> std::size_t {
         const auto session = weak.lock();
@@ -1880,6 +1917,9 @@ extern "C" __declspec(dllexport) DWORD WINAPI BacklaneStart(
         if (ownership != ERROR_SUCCESS) return ownership;
         const auto start_context = BuildStartContext(*start_info);
         auto core_context = std::make_shared<CoreContext>();
+        core_context->hooks = control.process_hooks;
+        if (!backlane::ConfigureMemoryFileHooks(control.process_hooks) ||
+            !backlane::ConfigureUe5PakHooks(control.process_hooks)) return ERROR_INVALID_STATE;
         core_context->runtime_root = start_context.runtime_root;
         core_context->log_directory = start_context.log_directory;
         core_context->game_module = start_context.game_module;

@@ -1,3 +1,4 @@
+/* AUTO-GENERATED from ABCFramework/sdk/templates/profile.hpp.in - DO NOT EDIT DIRECTLY */
 #pragma once
 
 #include "backlane/sdk/cpp.hpp"
@@ -139,6 +140,27 @@ private:
     BacklaneGenerationHandleV1 handle_;
 };
 
+inline BacklaneStatusV1 ResolveProfileRva(
+    const BacklaneCoreServiceV1* core, const Profile& profile,
+    const ProfileCandidate& candidate, std::uintptr_t* address) {
+    *address = 0;
+#if 0
+    if (core == nullptr || core->struct_size < offsetof(BacklaneCoreServiceV1, module_base) +
+            sizeof(core->module_base) || core->module_base == nullptr)
+        return {BACKLANE_STATUS_V1_UNAVAILABLE, 0, {}};
+    const auto found = candidate.values.find("rva");
+    if (found == candidate.values.end() || found->second == 0)
+        return {BACKLANE_STATUS_V1_NOT_FOUND, 0, {}};
+    const auto base = core->module_base(core->user, StringView(profile.module));
+    if (base == 0) return {BACKLANE_STATUS_V1_UNAVAILABLE, 0, {}};
+    *address = base + found->second;
+    return Ok();
+#else
+    static_cast<void>(core); static_cast<void>(profile); static_cast<void>(candidate);
+    return {BACKLANE_STATUS_V1_UNAVAILABLE, 0, {}};
+#endif
+}
+
 }  // namespace detail
 
 class ProfileResult final {
@@ -185,7 +207,8 @@ private:
             for (std::size_t c{}; c < candidate_count; ++c) {
                 const auto candidate_source = candidates.item(c);
                 ProfileCandidate candidate;
-                candidate.pattern = candidate_source.member("pattern").string();
+                if (const auto pattern = candidate_source.optional_member("pattern"))
+                    candidate.pattern = pattern->string();
                 candidate.values = candidate_source.member("values").values();
                 if (const auto call = candidate_source.optional_member("callOffset"))
                     candidate.call_offset = call->number();
@@ -226,12 +249,23 @@ struct ProfileSymbolResult final {
     [[nodiscard]] explicit operator bool() const noexcept { return address != 0; }
 };
 
+namespace detail {
+inline BacklaneStatusV1 ReadProfileBytes(const BacklaneCoreServiceV1* core,
+    const BacklaneHookServiceV2* hooks, std::uintptr_t address, BacklaneMutableByteSpanV1 bytes) noexcept {
+    if (hooks && hooks->service_version >= BACKLANE_HOOK_SERVICE_V2_VERSION &&
+        hooks->struct_size >= offsetof(BacklaneHookServiceV2, read_original_bytes) + sizeof(hooks->read_original_bytes) &&
+        hooks->read_original_bytes)
+        return hooks->read_original_bytes(hooks->user, address, bytes);
+    return core->read_memory(core->user, address, bytes);
+}
+} // namespace detail
+
 // Uses existing scoped signature and memory services. A match is published only
 // when exactly one candidate passes its declared entry-byte check.
 template <typename Resolve>
 [[nodiscard]] inline ProfileSymbolResult ResolveProfileSymbolWith(
     const BacklaneCoreServiceV1* core, const Profile& profile,
-    std::string_view name, Resolve&& resolve) {
+    std::string_view name, Resolve&& resolve, const BacklaneHookServiceV2* hooks = nullptr) {
     if (core == nullptr || core->struct_size < offsetof(BacklaneCoreServiceV1, read_memory) + sizeof(core->read_memory) ||
         core->service_version < BACKLANE_CORE_SERVICE_V1_VERSION || core->read_memory == nullptr)
         return {0, nullptr, "signature or memory service is unavailable"};
@@ -246,7 +280,7 @@ template <typename Resolve>
         if (scan_status.code == BACKLANE_STATUS_V1_CONFLICT)
             return {0, nullptr, "profile signature is ambiguous"};
         if (!Succeeded(scan_status)) {
-            last_candidate_error = "signature scan status=" + std::to_string(scan_status.code);
+            last_candidate_error = "profile candidate resolution status=" + std::to_string(scan_status.code);
             continue;
         }
         if (address == 0) {
@@ -255,7 +289,7 @@ template <typename Resolve>
         }
         if (candidate.call_offset) {
             std::array<std::uint8_t, 5> call{};
-            if (!Succeeded(core->read_memory(core->user, address + *candidate.call_offset,
+            if (!Succeeded(detail::ReadProfileBytes(core, hooks, address + *candidate.call_offset,
                     {call.data(), call.size()})) || call[0] != 0xE8) continue;
             std::int32_t displacement{};
             std::memcpy(&displacement, call.data() + 1, sizeof(displacement));
@@ -266,7 +300,7 @@ template <typename Resolve>
             continue;
         }
         std::vector<std::uint8_t> actual(candidate.entry.size());
-        if (!Succeeded(core->read_memory(core->user, address, {actual.data(), actual.size()}))) {
+        if (!Succeeded(detail::ReadProfileBytes(core, hooks, address, {actual.data(), actual.size()}))) {
             last_candidate_error = "candidate entry bytes could not be read";
             continue;
         }
@@ -286,29 +320,40 @@ template <typename Resolve>
 
 [[nodiscard]] inline ProfileSymbolResult ResolveProfileSymbol(
     const BacklaneSignatureServiceV1* signatures, const BacklaneCoreServiceV1* core,
-    const Profile& profile, std::string_view name) {
+    const Profile& profile, std::string_view name, const BacklaneHookServiceV2* hooks = nullptr) {
     if (signatures == nullptr || signatures->struct_size < sizeof(BacklaneSignatureServiceV1) ||
         signatures->service_version < BACKLANE_SIGNATURE_SERVICE_V1_VERSION || signatures->resolve == nullptr)
         return {0, nullptr, "signature or memory service is unavailable"};
     return ResolveProfileSymbolWith(core, profile, name,
         [&](const ProfileCandidate& candidate, std::uintptr_t* address) {
+            if (candidate.pattern.empty())
+                return detail::ResolveProfileRva(core, profile, candidate, address);
             return signatures->resolve(signatures->user, StringView(profile.module),
                 StringView(profile.section), StringView(candidate.pattern), address);
-        });
+        }, hooks);
+}
+
+// Known RVAs use the module's actual base and the same entry-byte/unique-candidate
+// checks as scans. Short prologues do not become global scan signatures.
+[[nodiscard]] inline ProfileSymbolResult ResolveProfileSymbolRva(
+    const BacklaneCoreServiceV1* core, const Profile& profile, std::string_view name, const BacklaneHookServiceV2* hooks = nullptr) {
+    return ResolveProfileSymbolWith(core, profile, name,
+        [&](const ProfileCandidate& candidate, std::uintptr_t* address) {
+            return detail::ResolveProfileRva(core, profile, candidate, address);
+        }, hooks);
 }
 
 [[nodiscard]] inline bool MatchesProfileEntry(const BacklaneCoreServiceV1* core, const Profile& profile, std::string_view symbol,
-                                std::uintptr_t address, bool observer_detour = false) noexcept {
+                                std::uintptr_t address, bool observer_detour = false, const BacklaneHookServiceV2* hooks = nullptr) noexcept {
     try {
         if (!core || core->struct_size < offsetof(BacklaneCoreServiceV1, read_memory) + sizeof(core->read_memory) ||
             core->service_version < BACKLANE_CORE_SERVICE_V1_VERSION || !core->read_memory || !address) return false;
         for (const auto& candidate : profile.symbol(symbol).candidates) {
             std::vector<std::uint8_t> actual(candidate.entry.size());
-            if (actual.empty() || !Succeeded(core->read_memory(core->user, address,
+            if (actual.empty() || !Succeeded(detail::ReadProfileBytes(core, hooks, address,
                     {actual.data(), actual.size()}))) continue;
             if (actual == candidate.entry) return true;
-            // The host's ProcessEvent observer installs a five-byte E9 jump.
-            if (observer_detour && actual.size() > 5 && actual[0] == 0xE9 &&
+            if (!hooks && observer_detour && actual.size() > 5 && actual[0] == 0xE9 &&
                 std::equal(actual.begin() + 5, actual.end(), candidate.entry.begin() + 5)) return true;
         }
     } catch (...) {}
@@ -327,9 +372,9 @@ public:
         for (const auto& symbol : profile.symbols) {
             if (std::find(symbols.begin(), symbols.end(), symbol.name) == symbols.end()) continue;
             for (const auto& candidate : symbol.candidates)
-                results_.try_emplace(candidate.pattern);
+                if (!candidate.pattern.empty()) results_.try_emplace(candidate.pattern);
         }
-        const auto v3 = (prefer_batch && results_.size() > 1)
+        const auto v3 = prefer_batch
             ? host.Query<BacklaneSignatureServiceV3>(BACKLANE_SIGNATURE_SERVICE_V3_ID,
                 BACKLANE_SIGNATURE_SERVICE_V3_VERSION)
             : ServiceRef<BacklaneSignatureServiceV3>{};
@@ -368,14 +413,16 @@ public:
     }
 
     ProfileSymbolResult Resolve(const BacklaneCoreServiceV1* core,
-            const Profile& profile, std::string_view name) const {
+            const Profile& profile, std::string_view name, const BacklaneHookServiceV2* hooks = nullptr) const {
         return ResolveProfileSymbolWith(core, profile, name,
             [&](const ProfileCandidate& candidate, std::uintptr_t* address) -> BacklaneStatusV1 {
+                if (candidate.pattern.empty())
+                    return detail::ResolveProfileRva(core, profile, candidate, address);
                 const auto found = results_.find(candidate.pattern);
                 if (found == results_.end()) return {BACKLANE_STATUS_V1_NOT_FOUND, 0, {}};
                 *address = found->second.address;
                 return {found->second.status, 0, {}};
-            });
+            }, hooks);
     }
     bool batched() const noexcept { return batch_; }
     std::size_t size() const noexcept { return results_.size(); }
@@ -426,10 +473,11 @@ public:
             ProfileScanCache scans;
             scans.Prepare(host, parsed, scanned_symbols, batch_signatures);
             const auto core = host.Query<BacklaneCoreServiceV1>(BACKLANE_CORE_SERVICE_V1_ID);
+            const auto hooks = host.Query<BacklaneHookServiceV2>(BACKLANE_HOOK_SERVICE_V2_ID, BACKLANE_HOOK_SERVICE_V2_VERSION);
             std::map<std::string, std::uintptr_t, std::less<>> addresses;
             std::map<std::string, std::size_t, std::less<>> selections;
             for (const auto name : scanned_symbols) {
-                const auto resolved = scans.Resolve(core.get(), parsed, name);
+                const auto resolved = scans.Resolve(core.get(), parsed, name, hooks.get());
                 if (name == layout_symbol && !resolved && require_layout_symbol) {
                     std::string message = "required profile layout symbol did not resolve: ";
                     message.append(name);
@@ -445,6 +493,7 @@ public:
                     for (const auto& [key, value] : resolved.candidate->values)
                         parsed.layout.insert_or_assign(key, value);
             }
+            hooks_ = hooks.get();
             profile_ = std::move(parsed);
             addresses_ = std::move(addresses);
             selections_ = std::move(selections);
@@ -478,13 +527,14 @@ public:
     }
     [[nodiscard]] bool MatchesEntry(const BacklaneCoreServiceV1* core, std::string_view symbol,
                                     std::uintptr_t address, bool observer_detour = false) const noexcept {
-        return MatchesProfileEntry(core, profile_, symbol, address, observer_detour);
+        return MatchesProfileEntry(core, profile_, symbol, address, observer_detour, hooks_);
     }
     [[nodiscard]] std::uint32_t Value(std::string_view key, std::uint32_t maximum,
                                      std::uint32_t alignment = 1) const {
         return profile_.Value(key, maximum, alignment);
     }
 private:
+    const BacklaneHookServiceV2* hooks_{};
     Profile profile_;
     std::map<std::string, std::uintptr_t, std::less<>> addresses_;
     std::map<std::string, std::size_t, std::less<>> selections_;

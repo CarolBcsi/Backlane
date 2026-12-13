@@ -1,6 +1,7 @@
 #pragma once
 
 #include "backlane/adapter_service_registry.hpp"
+#include "backlane/hook_manager.hpp"
 #include "backlane/sdk/backlane_sdk.h"
 #include "backlane/symbol_resolver.hpp"
 #include "backlane/ue5_object_lookup.hpp"
@@ -40,7 +41,8 @@ public:
         // Mutation services remain default-deny until the current module's ABI
         // and reflection validators supply an invocation bridge.
         ProcessEventInvoker process_event_invoker = {},
-        ObjectLookup object_lookup = {});
+        ObjectLookup object_lookup = {},
+        std::shared_ptr<HookManager> hooks = {});
     ~Ue5Adapter();
 
     Ue5Adapter(const Ue5Adapter&) = delete;

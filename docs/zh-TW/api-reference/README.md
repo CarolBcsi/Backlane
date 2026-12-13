@@ -12,7 +12,7 @@
 | --- | --- |
 | [生命週期與 Core 服務](lifecycle-and-core.md) | 插件入口、Host API、描述符、`backlane.core`、`plugin-state`、`localization` |
 | [平台作用域服務](platform-services.md) | `config`、`storage`、`runtime-info`、`diagnostics`、`scheduler`、`commands`、`notifications` |
-| [Interop 與記憶體](interop-and-memory.md) | `interop.signature`、`interop.hook`、`interop.patch`、記憶體 grant |
+| [Interop 與記憶體](interop-and-memory.md) | `interop.signature`、`interop.hook` V1/V2、`interop.patch`、記憶體 grant |
 | [插件間 IPC](ipc.md) | `backlane.ipc` |
 | [WebSocket 廣播](websocket.md) | `backlane.websocket` |
 | [本機網頁](web.md) | `backlane.web` |

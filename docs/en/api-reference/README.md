@@ -12,7 +12,7 @@ For a workflow-oriented walkthrough, see [Plugin development](../developer-guide
 | --- | --- |
 | [Lifecycle and Core services](lifecycle-and-core.md) | Plugin entry, Host API, descriptors, `backlane.core`, `plugin-state`, `localization` |
 | [Platform scoped services](platform-services.md) | `config`, `storage`, `runtime-info`, `diagnostics`, `scheduler`, `commands`, `notifications` |
-| [Interop and memory](interop-and-memory.md) | `interop.signature`, `interop.hook`, `interop.patch`, memory grants |
+| [Interop and memory](interop-and-memory.md) | `interop.signature`, `interop.hook` V1/V2, `interop.patch`, memory grants |
 | [Inter-plugin IPC](ipc.md) | `backlane.ipc` |
 | [WebSocket broadcast](websocket.md) | `backlane.websocket` |
 | [Loopback web applications](web.md) | `backlane.web` |

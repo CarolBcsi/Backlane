@@ -196,48 +196,15 @@ if(MSVC)
     target_compile_options(backlane_miniz PRIVATE /w)
 endif()
 
-# Liquid glass shaders live in src/ui/shaders and are compiled at build time into
-# bytecode headers, so the renderer never compiles HLSL at run time.
-file(GLOB BACKLANE_GLASS_FXC_CANDIDATES
-    "$ENV{ProgramFiles\(x86\)}/Windows Kits/10/bin/*/x64/fxc.exe")
-list(SORT BACKLANE_GLASS_FXC_CANDIDATES COMPARE NATURAL ORDER DESCENDING)
-set(BACKLANE_GLASS_FXC_HINTS "")
-foreach(candidate IN LISTS BACKLANE_GLASS_FXC_CANDIDATES)
-    get_filename_component(candidate_directory "${candidate}" DIRECTORY)
-    list(APPEND BACKLANE_GLASS_FXC_HINTS "${candidate_directory}")
-endforeach()
-find_program(BACKLANE_GLASS_FXC fxc
-    HINTS
-        "${CMAKE_WINDOWS_KITS_10_DIR}/bin/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/x64"
-        ${BACKLANE_GLASS_FXC_HINTS}
-    REQUIRED)
-set(BACKLANE_GLASS_SHADER_DIR "${GENERATED_DIR}/backlane/shaders")
-file(MAKE_DIRECTORY "${BACKLANE_GLASS_SHADER_DIR}")
-set(BACKLANE_GLASS_SHADER_HEADERS "")
-function(backlane_compile_glass_shader source entry profile variable)
-    set(output "${BACKLANE_GLASS_SHADER_DIR}/${variable}.h")
-    add_custom_command(
-        OUTPUT "${output}"
-        COMMAND "${BACKLANE_GLASS_FXC}" /nologo /O3 /Ges /T ${profile} /E ${entry}
-                /Vn ${variable} /Fh "${output}" "${CMAKE_SOURCE_DIR}/${source}"
-        DEPENDS "${CMAKE_SOURCE_DIR}/${source}"
-        COMMENT "Compiling ${source} (${entry})"
-        VERBATIM)
-    set(BACKLANE_GLASS_SHADER_HEADERS ${BACKLANE_GLASS_SHADER_HEADERS} "${output}" PARENT_SCOPE)
-endfunction()
-backlane_compile_glass_shader(src/ui/shaders/glass_pass.hlsl vs_full vs_4_0 kGlassFullScreenVs)
-backlane_compile_glass_shader(src/ui/shaders/glass_pass.hlsl ps_down ps_4_0 kGlassDownsamplePs)
-backlane_compile_glass_shader(src/ui/shaders/glass_pass.hlsl ps_blur ps_4_0 kGlassBlurPs)
-backlane_compile_glass_shader(src/ui/shaders/glass_surface.hlsl vs_quad vs_4_0 kGlassSurfaceVs)
-backlane_compile_glass_shader(src/ui/shaders/glass_surface.hlsl ps_glass ps_4_0 kGlassSurfacePs)
+# Shared platform is compiled with this product's compile-time brand identity.
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/BrandIdentity.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ABCFrameworkIntegration.cmake")
+include_directories(${ABC_FRAMEWORK_PUBLIC_INCLUDE_DIRS})
+
+
 
 add_library(backlane_imgui STATIC
-    ${BACKLANE_GLASS_SHADER_HEADERS}
-    src/ui/shaders/glass_pass.hlsl
-    src/ui/shaders/glass_surface.hlsl
-    src/ui/host_ui_service.cpp
-    src/ui/liquid_glass.cpp
-    src/ui/platform_ui_theme.cpp
+    ${ABC_UI_SHADER_HEADERS}
     "${imgui_SOURCE_DIR}/imgui.cpp"
     "${imgui_SOURCE_DIR}/imgui_draw.cpp"
     "${imgui_SOURCE_DIR}/imgui_tables.cpp"
@@ -246,17 +213,20 @@ add_library(backlane_imgui STATIC
     "${imgui_SOURCE_DIR}/backends/imgui_impl_dx11.cpp"
     "${imgui_SOURCE_DIR}/backends/imgui_impl_dx12.cpp"
 )
+add_dependencies(backlane_imgui abc_render_shaders)
+set_source_files_properties("${imgui_SOURCE_DIR}/backends/imgui_impl_dx11.cpp"
+    "${imgui_SOURCE_DIR}/backends/imgui_impl_dx12.cpp"
+    PROPERTIES COMPILE_DEFINITIONS "D3DCompile=BacklaneImguiD3DCompile")
+set_source_files_properties("${imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp"
+    PROPERTIES COMPILE_DEFINITIONS "LoadLibraryA=BacklaneImguiWin32LoadLibraryA")
+
 target_include_directories(backlane_imgui PUBLIC "${imgui_SOURCE_DIR}"
     PRIVATE include "${GENERATED_DIR}")
 target_compile_definitions(backlane_imgui PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(backlane_imgui PRIVATE /W3 /EHsc)
 target_link_libraries(backlane_imgui PUBLIC d3d11 d3d12 dxgi dxguid)
-# The .hlsl files are listed for the IDE only; fxc builds them above.
-set_source_files_properties(
-    src/ui/shaders/glass_pass.hlsl src/ui/shaders/glass_surface.hlsl
-    PROPERTIES HEADER_FILE_ONLY TRUE)
 
-add_executable(proxy_generator tools/proxy_generator.cpp)
+add_executable(proxy_generator "${ABC_SOURCE_DIR}/core/bootstrap/proxy_generator.cpp")
 target_compile_definitions(proxy_generator PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 
 set(PROXY_DEF "${GENERATED_DIR}/dwmapi.def")
@@ -443,147 +413,80 @@ add_custom_command(
     VERBATIM
 )
 
-add_library(ue5mem_memory STATIC
-    src/platform/windows/memory.cpp
-    src/platform/windows/pattern.cpp)
-target_include_directories(ue5mem_memory PUBLIC include)
-target_compile_definitions(
-    ue5mem_memory PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(ue5mem_memory PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(ue5mem_memory PUBLIC Psapi)
+add_library(ue5mem_memory INTERFACE)
+target_include_directories(ue5mem_memory INTERFACE include)
+target_link_libraries(ue5mem_memory INTERFACE abc_platform_memory)
 
-add_library(backlane_i18n STATIC src/i18n/i18n.cpp)
-target_include_directories(
-    backlane_i18n PUBLIC include PRIVATE "${GENERATED_DIR}")
-target_compile_definitions(
-    backlane_i18n PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+add_library(backlane_i18n INTERFACE)
+target_include_directories(backlane_i18n INTERFACE include)
+target_link_libraries(backlane_i18n INTERFACE abc_i18n)
+
 # The embedded catalog is a raw string literal holding UTF-8; without /utf-8 MSVC decodes it
 # with the local code page and the bytes become ill-formed at parse time.
-target_compile_options(backlane_i18n PRIVATE /W4 /permissive- /EHsc /utf-8)
-target_link_libraries(backlane_i18n PRIVATE nlohmann_json::nlohmann_json)
 
-add_library(backlane_config STATIC src/platform/windows/config.cpp)
-target_include_directories(backlane_config PUBLIC include)
-target_compile_definitions(
-    backlane_config PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_config PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(backlane_config PUBLIC backlane_i18n)
+add_library(backlane_config INTERFACE)
+target_include_directories(backlane_config INTERFACE include)
+target_link_libraries(backlane_config INTERFACE abc_platform_windows)
 
-add_library(backlane_telemetry STATIC src/services/telemetry.cpp)
-target_include_directories(backlane_telemetry PUBLIC include)
-target_compile_definitions(backlane_telemetry PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_telemetry PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(backlane_telemetry PRIVATE winhttp bcrypt shell32 ole32 nlohmann_json::nlohmann_json)
+add_library(backlane_telemetry INTERFACE)
+target_include_directories(backlane_telemetry INTERFACE include)
+target_link_libraries(backlane_telemetry INTERFACE abc_services)
 
-add_library(backlane_bootstrap_client STATIC src/bootstrap/bootstrap_client.cpp)
-target_include_directories(backlane_bootstrap_client PUBLIC include)
-target_compile_definitions(
-    backlane_bootstrap_client PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_bootstrap_client PRIVATE /W4 /permissive- /EHsc)
+add_library(backlane_bootstrap_client INTERFACE)
+target_include_directories(backlane_bootstrap_client INTERFACE include)
+target_link_libraries(backlane_bootstrap_client INTERFACE abc_bootstrap)
 
-add_library(backlane_internal_memory_services STATIC
-    src/platform/windows/module_memory_service.cpp
-    src/platform/windows/pattern_service.cpp)
-target_include_directories(backlane_internal_memory_services PUBLIC include)
-target_compile_definitions(
-    backlane_internal_memory_services PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_internal_memory_services PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(backlane_internal_memory_services PUBLIC ue5mem_memory)
+add_library(backlane_internal_memory_services INTERFACE)
+target_include_directories(backlane_internal_memory_services INTERFACE include)
+target_link_libraries(backlane_internal_memory_services INTERFACE abc_platform_memory)
 
-add_library(backlane_build_profile STATIC src/game/ue5/build_profile.cpp)
-target_include_directories(
-    backlane_build_profile PUBLIC include PRIVATE "${GENERATED_DIR}")
-target_compile_definitions(
-    backlane_build_profile PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_build_profile PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(
-    backlane_build_profile
-    PRIVATE nlohmann_json::nlohmann_json nlohmann_json_schema_validator::validator
-            ue5mem_memory bcrypt Version)
+abc_static_library(backlane_engine_policy
+    src/game/sp/pak_mod_policy.cpp)
+target_include_directories(backlane_engine_policy PUBLIC include)
+target_link_libraries(backlane_engine_policy PUBLIC abc_engine_ue5)
 
-add_library(backlane_udp_packet_parser STATIC src/diagnostics/udp_packet_parser.cpp)
-target_include_directories(backlane_udp_packet_parser PUBLIC include)
-target_compile_definitions(
-    backlane_udp_packet_parser PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_udp_packet_parser PRIVATE /W4 /permissive- /EHsc)
+add_library(backlane_build_profile INTERFACE)
+target_include_directories(backlane_build_profile INTERFACE include)
+target_link_libraries(backlane_build_profile INTERFACE abc_engine_ue5 backlane_engine_policy)
 
-add_library(backlane_npcap_capture STATIC src/diagnostics/npcap_capture.cpp)
-target_include_directories(backlane_npcap_capture PUBLIC include)
-target_compile_definitions(
-    backlane_npcap_capture PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_npcap_capture PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(backlane_npcap_capture PUBLIC Ws2_32)
+add_library(backlane_udp_packet_parser INTERFACE)
+target_include_directories(backlane_udp_packet_parser INTERFACE include)
+target_link_libraries(backlane_udp_packet_parser INTERFACE abc_packet_capture)
 
-add_library(backlane_ue5_bit_reader STATIC src/game/ue5/ue5_bit_reader.cpp)
-target_include_directories(backlane_ue5_bit_reader PUBLIC include)
-target_compile_definitions(
-    backlane_ue5_bit_reader PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_ue5_bit_reader PRIVATE /W4 /permissive- /EHsc)
+add_library(backlane_npcap_capture INTERFACE)
+target_include_directories(backlane_npcap_capture INTERFACE include)
+target_link_libraries(backlane_npcap_capture INTERFACE abc_packet_capture)
 
-add_library(
-    backlane_ue5_network_deserializer STATIC src/game/ue5/ue5_network_deserializer.cpp)
-target_include_directories(backlane_ue5_network_deserializer PUBLIC include)
-target_compile_definitions(
-    backlane_ue5_network_deserializer PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_ue5_network_deserializer PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(backlane_ue5_network_deserializer PUBLIC backlane_ue5_bit_reader)
-target_link_libraries(backlane_build_profile PUBLIC backlane_ue5_network_deserializer)
+add_library(backlane_ue5_bit_reader INTERFACE)
+target_include_directories(backlane_ue5_bit_reader INTERFACE include)
+target_link_libraries(backlane_ue5_bit_reader INTERFACE abc_engine_ue5 backlane_engine_policy)
 
-add_library(backlane_signature_updater STATIC src/services/signature_updater.cpp)
-target_include_directories(backlane_signature_updater PUBLIC include
-    PRIVATE "${minhook_SOURCE_DIR}/src/hde")
-target_compile_definitions(backlane_signature_updater PUBLIC
-    UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_signature_updater PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(backlane_signature_updater PUBLIC ue5mem_memory
-    PRIVATE backlane_reliable_storage minhook nlohmann_json::nlohmann_json)
+add_library(backlane_ue5_network_deserializer INTERFACE)
+target_include_directories(backlane_ue5_network_deserializer INTERFACE include)
+target_link_libraries(backlane_ue5_network_deserializer INTERFACE abc_engine_ue5 backlane_engine_policy)
 
-add_library(backlane_symbol_resolver STATIC src/game/ue5/symbol_resolver.cpp)
-target_include_directories(backlane_symbol_resolver PUBLIC include)
-target_compile_definitions(
-    backlane_symbol_resolver PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_symbol_resolver PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(
-    backlane_symbol_resolver PUBLIC backlane_build_profile backlane_internal_memory_services backlane_artifact_crypto
-    backlane_signature_updater)
+add_library(backlane_signature_updater INTERFACE)
+target_include_directories(backlane_signature_updater INTERFACE include)
+target_link_libraries(backlane_signature_updater INTERFACE abc_services)
 
-add_library(backlane_ue5_ftext STATIC src/game/ue5/ue5_ftext.cpp)
-target_include_directories(backlane_ue5_ftext PUBLIC include)
-target_compile_options(backlane_ue5_ftext PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(backlane_ue5_ftext PUBLIC backlane_symbol_resolver)
+add_library(backlane_symbol_resolver INTERFACE)
+target_include_directories(backlane_symbol_resolver INTERFACE include)
+target_link_libraries(backlane_symbol_resolver INTERFACE abc_engine_ue5 backlane_engine_policy)
 
-add_library(backlane_ue5_reflection_query STATIC src/game/ue5/ue5_reflection_query.cpp)
-target_include_directories(backlane_ue5_reflection_query PUBLIC include)
-target_compile_definitions(
-    backlane_ue5_reflection_query PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_ue5_reflection_query PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(backlane_ue5_reflection_query PUBLIC backlane_symbol_resolver backlane_ue5_ftext)
+add_library(backlane_ue5_ftext INTERFACE)
+target_include_directories(backlane_ue5_ftext INTERFACE include)
+target_link_libraries(backlane_ue5_ftext INTERFACE abc_engine_ue5 backlane_engine_policy)
 
-add_library(backlane_ue5_network_profile STATIC src/game/ue5/ue5_network_profile.cpp)
-target_include_directories(backlane_ue5_network_profile PUBLIC include)
-target_compile_definitions(
-    backlane_ue5_network_profile PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_ue5_network_profile PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(
-    backlane_ue5_network_profile
-    PUBLIC backlane_symbol_resolver backlane_ue5_network_deserializer)
+add_library(backlane_ue5_reflection_query INTERFACE)
+target_include_directories(backlane_ue5_reflection_query INTERFACE include)
+target_link_libraries(backlane_ue5_reflection_query INTERFACE abc_engine_ue5 backlane_engine_policy)
+
+add_library(backlane_ue5_network_profile INTERFACE)
+target_include_directories(backlane_ue5_network_profile INTERFACE include)
+target_link_libraries(backlane_ue5_network_profile INTERFACE abc_engine_ue5 backlane_engine_policy)
 
 add_library(backlane_adapter_services STATIC
-    src/game/ue5/adapter_service_registry.cpp
-    src/game/ue5/ue5_assets.cpp
-    src/game/ue5/ue5_pak.cpp
-    src/game/ue5/ue5_cooked_properties.cpp
-    src/game/ue5/ue5_cooked_schema.cpp
-    src/game/ue5/ue5_mod_compatibility.cpp
-    src/game/ue5/ue5_object_lookup.cpp
-    src/game/ue5/ue5_process_event.cpp
-    src/game/ue5/ue5_process_event_hook.cpp
-    src/game/ue5/ue5_actor_process_event_hook.cpp
-    src/game/ue5/ue5_adapter.cpp
-
-    src/game/ue5/game_tick_hook.cpp
-    src/game/ue5/ue5_streaming_source_override.cpp
-    src/game/ue5/ue5_outbound_bit_count_probe.cpp)
+    src/game/ue5/ue5_adapter.cpp)
 target_include_directories(backlane_adapter_services PUBLIC include)
 target_compile_definitions(
     backlane_adapter_services PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
@@ -593,25 +496,17 @@ target_link_libraries(
     PUBLIC backlane_symbol_resolver backlane_hook_manager backlane_minhook_backend backlane_ue5_ftext
     PRIVATE backlane_blake3 backlane_memory_files bcrypt)
 
-add_library(backlane_memory_files STATIC src/platform/windows/memory_files.cpp)
-target_include_directories(backlane_memory_files PUBLIC include)
-target_compile_definitions(backlane_memory_files PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_memory_files PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(backlane_memory_files PUBLIC backlane_minhook_backend)
+add_library(backlane_memory_files INTERFACE)
+target_include_directories(backlane_memory_files INTERFACE include)
+target_link_libraries(backlane_memory_files INTERFACE abc_platform_windows)
 
-add_library(backlane_websocket_server STATIC src/platform/windows/websocket_server.cpp)
-target_include_directories(backlane_websocket_server PUBLIC include)
-target_compile_definitions(
-    backlane_websocket_server PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_websocket_server PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(backlane_websocket_server PUBLIC Ws2_32 bcrypt)
+add_library(backlane_websocket_server INTERFACE)
+target_include_directories(backlane_websocket_server INTERFACE include)
+target_link_libraries(backlane_websocket_server INTERFACE abc_platform_windows)
 
-add_library(backlane_web_server STATIC src/platform/windows/web_server.cpp)
-target_include_directories(backlane_web_server PUBLIC include)
-target_compile_definitions(
-    backlane_web_server PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_web_server PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(backlane_web_server PUBLIC backlane_reliable_storage backlane_plugin_runtime Ws2_32 bcrypt)
+add_library(backlane_web_server INTERFACE)
+target_include_directories(backlane_web_server INTERFACE include)
+target_link_libraries(backlane_web_server INTERFACE abc_platform_windows)
 
 add_library(backlane_ue5_profile_runtime STATIC
     src/game/ue5/ue5_profile_runtime.cpp
@@ -626,94 +521,48 @@ target_link_libraries(
 
 # Runtime pak mod loading: discovers containers under the game's Paks directory, mounts them through
 # the resolved FPakPlatformFile, and reconciles the mounted set with the directory (hot swap).
-add_library(backlane_pak_mod_runtime STATIC src/runtime/pak_mod_runtime.cpp)
-target_include_directories(backlane_pak_mod_runtime PUBLIC include)
-target_compile_definitions(
-    backlane_pak_mod_runtime PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_pak_mod_runtime PRIVATE /W4 /permissive- /EHsc /utf-8)
-target_link_libraries(
-    backlane_pak_mod_runtime PUBLIC backlane_adapter_services
-    PRIVATE nlohmann_json::nlohmann_json backlane_pak_mod_catalog)
+add_library(backlane_pak_mod_runtime INTERFACE)
+target_include_directories(backlane_pak_mod_runtime INTERFACE include)
+target_link_libraries(backlane_pak_mod_runtime INTERFACE abc_engine_ue5 backlane_engine_policy)
 
-add_library(ue5mem_core STATIC
-    src/diagnostics/analyzer.cpp
-    src/diagnostics/diagnostic_pipe_service.cpp
-    src/diagnostics/json.cpp
-    src/diagnostics/pipe_server.cpp
-    src/runtime/service_graph_diagnostics.cpp)
-target_include_directories(ue5mem_core PUBLIC include)
-target_compile_definitions(ue5mem_core PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(ue5mem_core PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(
-    ue5mem_core
-    PUBLIC backlane_config backlane_internal_memory_services ue5mem_memory Advapi32
-    PRIVATE nlohmann_json::nlohmann_json)
+add_library(ue5mem_core INTERFACE)
+target_include_directories(ue5mem_core INTERFACE include)
+target_link_libraries(ue5mem_core INTERFACE abc_diagnostics)
 
-add_library(backlane_runtime_kernel STATIC src/runtime/runtime_session.cpp)
-target_include_directories(backlane_runtime_kernel PUBLIC include)
-target_compile_definitions(
-    backlane_runtime_kernel PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_runtime_kernel PRIVATE /W4 /permissive- /EHsc)
+add_library(backlane_runtime_kernel INTERFACE)
+target_include_directories(backlane_runtime_kernel INTERFACE include)
+target_link_libraries(backlane_runtime_kernel INTERFACE abc_runtime)
 
-add_library(backlane_dispatcher STATIC src/runtime/dispatcher.cpp)
-target_include_directories(backlane_dispatcher PUBLIC include)
-target_compile_definitions(
-    backlane_dispatcher PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_dispatcher PRIVATE /W4 /permissive- /EHsc)
+add_library(backlane_dispatcher INTERFACE)
+target_include_directories(backlane_dispatcher INTERFACE include)
+target_link_libraries(backlane_dispatcher INTERFACE abc_runtime)
 
-add_library(backlane_runtime_dispatchers STATIC src/runtime/runtime_dispatchers.cpp)
-target_include_directories(backlane_runtime_dispatchers PUBLIC include)
-target_compile_definitions(
-    backlane_runtime_dispatchers PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_runtime_dispatchers PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(backlane_runtime_dispatchers PUBLIC backlane_dispatcher)
+add_library(backlane_runtime_dispatchers INTERFACE)
+target_include_directories(backlane_runtime_dispatchers INTERFACE include)
+target_link_libraries(backlane_runtime_dispatchers INTERFACE abc_runtime)
 
-add_library(backlane_structured_logger STATIC
-    src/services/log_retention.cpp
-    src/services/structured_logger.cpp)
-target_include_directories(backlane_structured_logger PUBLIC include)
-target_compile_definitions(
-    backlane_structured_logger PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_structured_logger PRIVATE /W4 /permissive- /EHsc)
+add_library(backlane_structured_logger INTERFACE)
+target_include_directories(backlane_structured_logger INTERFACE include)
+target_link_libraries(backlane_structured_logger INTERFACE abc_services)
 
-add_library(backlane_crash_reporter STATIC src/diagnostics/crash_reporter.cpp)
-target_include_directories(backlane_crash_reporter PUBLIC include)
-target_compile_definitions(
-    backlane_crash_reporter PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_crash_reporter PRIVATE /W4 /permissive- /EHsc)
+add_library(backlane_crash_reporter INTERFACE)
+target_include_directories(backlane_crash_reporter INTERFACE include)
+target_link_libraries(backlane_crash_reporter INTERFACE abc_diagnostics)
 
-add_library(backlane_reliable_storage STATIC src/services/reliable_storage.cpp)
-add_library(backlane_pak_mod_catalog STATIC
-    src/game/ue5/mod_container.cpp
-    src/game/ue5/pak_mod_catalog.cpp
-    src/game/ue5/mod_group_names.cpp)
-set_source_files_properties(
-    src/game/ue5/pak_mod_catalog.cpp
-    src/game/ue5/mod_group_names.cpp
-    src/game/ue5/mod_container.cpp
-    PROPERTIES COMPILE_OPTIONS "/GL-")
-target_include_directories(backlane_pak_mod_catalog PUBLIC include)
-target_compile_definitions(backlane_pak_mod_catalog PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_pak_mod_catalog PRIVATE /W4 /permissive- /EHsc /utf-8)
-target_link_libraries(backlane_pak_mod_catalog PUBLIC backlane_artifact_crypto backlane_reliable_storage nlohmann_json::nlohmann_json)
-target_include_directories(backlane_reliable_storage PUBLIC include)
-target_compile_definitions(
-    backlane_reliable_storage PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_reliable_storage PRIVATE /W4 /permissive- /EHsc)
+add_library(backlane_reliable_storage INTERFACE)
+target_include_directories(backlane_reliable_storage INTERFACE include)
+target_link_libraries(backlane_reliable_storage INTERFACE abc_services)
+add_library(backlane_pak_mod_catalog INTERFACE)
+target_include_directories(backlane_pak_mod_catalog INTERFACE include)
+target_link_libraries(backlane_pak_mod_catalog INTERFACE abc_engine_ue5 backlane_engine_policy)
 
-add_library(backlane_artifact_crypto STATIC src/repository/artifact_crypto.cpp)
-target_include_directories(backlane_artifact_crypto PUBLIC include)
-target_compile_definitions(
-    backlane_artifact_crypto PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_artifact_crypto PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(backlane_artifact_crypto PUBLIC bcrypt)
+add_library(backlane_artifact_crypto INTERFACE)
+target_include_directories(backlane_artifact_crypto INTERFACE include)
+target_link_libraries(backlane_artifact_crypto INTERFACE abc_repository)
 
-add_library(backlane_launcher_proxy STATIC src/launcher/proxy_installation.cpp)
-target_include_directories(backlane_launcher_proxy PUBLIC include)
-target_compile_definitions(
-    backlane_launcher_proxy PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_launcher_proxy PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(backlane_launcher_proxy PUBLIC backlane_artifact_crypto)
+add_library(backlane_launcher_proxy INTERFACE)
+target_include_directories(backlane_launcher_proxy INTERFACE include)
+target_link_libraries(backlane_launcher_proxy INTERFACE abc_launcher)
 
 add_library(backlane_launcher_configuration STATIC src/launcher/configuration.cpp)
 target_include_directories(backlane_launcher_configuration PUBLIC include)
@@ -723,17 +572,9 @@ target_compile_options(backlane_launcher_configuration PRIVATE /W4 /permissive- 
 target_link_libraries(backlane_launcher_configuration
     PRIVATE nlohmann_json::nlohmann_json Advapi32)
 
-add_library(backlane_manual_map STATIC
-    src/launcher/import_procedure.cpp
-    src/launcher/manual_map.cpp
-    src/launcher/manual_map_remote.asm
-    src/launcher/manual_map_hijack.asm
-    src/launcher/manual_map_load_library.asm)
-target_include_directories(backlane_manual_map PUBLIC include)
-target_compile_definitions(
-    backlane_manual_map PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_manual_map PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/W4 /permissive- /EHsc>)
-target_link_libraries(backlane_manual_map PUBLIC Advapi32 Psapi)
+add_library(backlane_manual_map INTERFACE)
+target_include_directories(backlane_manual_map INTERFACE include)
+target_link_libraries(backlane_manual_map INTERFACE abc_launcher)
 
 # The NTEGameHook library that hides the official launcher's window and asks it to start the game is no
 # longer part of this build: the launcher only ever loads it from the kAutoStartOfficialClient path in
@@ -741,275 +582,132 @@ target_link_libraries(backlane_manual_map PUBLIC Advapi32 Psapi)
 # stays at src/launcher/hook/nte_game_hook.cpp without a build rule; bringing it back means adding the
 # target here, in BACKLANE_RELEASE_PE_TARGETS and as a GameRuntime install component.
 
-add_library(backlane_semver STATIC src/plugin/semver.cpp)
-target_include_directories(backlane_semver PUBLIC include)
-target_compile_definitions(
-    backlane_semver PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_semver PRIVATE /W4 /permissive- /EHsc)
+add_library(backlane_semver INTERFACE)
+target_include_directories(backlane_semver INTERFACE include)
+target_link_libraries(backlane_semver INTERFACE abc_repository)
 
 # The launcher's own update check. It reads a GitHub release, decides whether that release is newer
 # than this build, and publishes the downloaded package over the installation. It sits beside the
 # proxy installer because it reuses that installer's list of files an update must not overwrite.
-add_library(backlane_launcher_release STATIC src/launcher/release_update.cpp)
-target_include_directories(backlane_launcher_release PUBLIC include)
-target_compile_definitions(
-    backlane_launcher_release PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_launcher_release PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(backlane_launcher_release
-    PUBLIC backlane_launcher_proxy backlane_semver
-    PRIVATE nlohmann_json::nlohmann_json)
+add_library(backlane_launcher_release INTERFACE)
+target_include_directories(backlane_launcher_release INTERFACE include)
+target_link_libraries(backlane_launcher_release INTERFACE abc_launcher)
 
-add_library(backlane_plugin_manifest STATIC
-    src/plugin/plugin_manifest.cpp
-    src/plugin/plugin_capability_policy.cpp)
-target_include_directories(
-    backlane_plugin_manifest PUBLIC include PRIVATE "${GENERATED_DIR}")
-target_compile_definitions(
-    backlane_plugin_manifest PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_plugin_manifest PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(
-    backlane_plugin_manifest
-    PUBLIC backlane_semver
-    PRIVATE nlohmann_json::nlohmann_json nlohmann_json_schema_validator::validator)
+add_library(backlane_plugin_manifest INTERFACE)
+target_include_directories(backlane_plugin_manifest INTERFACE include)
+target_link_libraries(backlane_plugin_manifest INTERFACE abc_engine_ue5 abc_plugin_host)
 
-add_library(backlane_plugin_profile STATIC src/plugin/plugin_profile.cpp)
-target_include_directories(backlane_plugin_profile PUBLIC include PRIVATE "${GENERATED_DIR}")
-target_compile_definitions(backlane_plugin_profile PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_plugin_profile PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(backlane_plugin_profile
-    PUBLIC backlane_reliable_storage nlohmann_json::nlohmann_json
-    PRIVATE nlohmann_json_schema_validator::validator)
+add_library(backlane_plugin_profile INTERFACE)
+target_include_directories(backlane_plugin_profile INTERFACE include)
+target_link_libraries(backlane_plugin_profile INTERFACE abc_plugin_host backlane_plugin_manifest)
 
-add_library(backlane_plugin_compatibility STATIC src/plugin/plugin_compatibility.cpp)
-target_include_directories(backlane_plugin_compatibility PUBLIC include)
-target_compile_definitions(
-    backlane_plugin_compatibility PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_plugin_compatibility PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(backlane_plugin_compatibility PUBLIC backlane_plugin_manifest)
+add_library(backlane_plugin_compatibility INTERFACE)
+target_include_directories(backlane_plugin_compatibility INTERFACE include)
+target_link_libraries(backlane_plugin_compatibility INTERFACE abc_plugin_host backlane_plugin_manifest)
 
-add_library(backlane_plugin_package STATIC src/plugin/plugin_package.cpp)
-target_include_directories(backlane_plugin_package PUBLIC include)
-target_compile_definitions(
-    backlane_plugin_package PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_plugin_package PRIVATE /W4 /permissive- /EHsc)
+add_library(backlane_plugin_package INTERFACE)
+target_include_directories(backlane_plugin_package INTERFACE include)
+target_link_libraries(backlane_plugin_package INTERFACE abc_repository)
 
-add_library(backlane_artifact_bundle STATIC src/repository/artifact_bundle.cpp)
-target_include_directories(backlane_artifact_bundle PUBLIC include)
-target_compile_definitions(
-    backlane_artifact_bundle PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_artifact_bundle PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(backlane_artifact_bundle PUBLIC backlane_artifact_crypto backlane_plugin_package)
+add_library(backlane_artifact_bundle INTERFACE)
+target_include_directories(backlane_artifact_bundle INTERFACE include)
+target_link_libraries(backlane_artifact_bundle INTERFACE abc_repository)
 
-add_library(backlane_repository_index STATIC src/repository/repository_index.cpp)
-target_include_directories(
-    backlane_repository_index PUBLIC include PRIVATE "${GENERATED_DIR}")
-target_compile_definitions(
-    backlane_repository_index PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_repository_index PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(backlane_repository_index
-    PUBLIC backlane_semver backlane_artifact_crypto
-    PRIVATE nlohmann_json::nlohmann_json nlohmann_json_schema_validator::validator)
+add_library(backlane_repository_index INTERFACE)
+target_include_directories(backlane_repository_index INTERFACE include)
+target_link_libraries(backlane_repository_index INTERFACE abc_repository)
 
-add_library(backlane_repository_configuration STATIC
-    src/repository/repository_configuration.cpp)
-target_include_directories(
-    backlane_repository_configuration PUBLIC include PRIVATE "${GENERATED_DIR}")
-target_compile_definitions(
-    backlane_repository_configuration PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_repository_configuration PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(backlane_repository_configuration
-    PUBLIC backlane_repository_index
-    PRIVATE nlohmann_json::nlohmann_json nlohmann_json_schema_validator::validator)
+add_library(backlane_repository_configuration INTERFACE)
+target_include_directories(backlane_repository_configuration INTERFACE include)
+target_link_libraries(backlane_repository_configuration INTERFACE abc_repository)
 
-add_library(backlane_repository_policy STATIC
-    src/repository/repository_policy.cpp)
-target_include_directories(
-    backlane_repository_policy PUBLIC include PRIVATE "${GENERATED_DIR}")
-target_compile_definitions(
-    backlane_repository_policy PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_repository_policy PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(backlane_repository_policy
-    PUBLIC backlane_repository_configuration
-    PRIVATE nlohmann_json::nlohmann_json nlohmann_json_schema_validator::validator)
+add_library(backlane_repository_policy INTERFACE)
+target_include_directories(backlane_repository_policy INTERFACE include)
+target_link_libraries(backlane_repository_policy INTERFACE abc_repository)
 
-add_library(backlane_runtime_launch STATIC
-    src/repository/runtime_launch.cpp)
-target_include_directories(backlane_runtime_launch PUBLIC include)
-target_compile_definitions(
-    backlane_runtime_launch PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_runtime_launch PRIVATE /W4 /permissive- /EHsc)
+add_library(backlane_runtime_launch INTERFACE)
+target_include_directories(backlane_runtime_launch INTERFACE include)
+target_link_libraries(backlane_runtime_launch INTERFACE abc_repository)
 
-add_library(backlane_update_transaction STATIC src/repository/update_transaction.cpp)
-target_include_directories(backlane_update_transaction PUBLIC include)
-target_compile_definitions(
-    backlane_update_transaction PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_update_transaction PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(backlane_update_transaction PUBLIC
-    backlane_repository_index backlane_artifact_bundle backlane_build_profile backlane_plugin_manifest
-    PRIVATE nlohmann_json::nlohmann_json)
+add_library(backlane_update_transaction INTERFACE)
+target_include_directories(backlane_update_transaction INTERFACE include)
+target_link_libraries(backlane_update_transaction INTERFACE abc_repository backlane_build_profile)
 
-add_library(backlane_repository_network STATIC src/repository/repository_network.cpp)
-target_include_directories(backlane_repository_network PUBLIC include)
-target_compile_definitions(
-    backlane_repository_network PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_repository_network PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(backlane_repository_network PUBLIC winhttp Shlwapi)
+add_library(backlane_repository_network INTERFACE)
+target_include_directories(backlane_repository_network INTERFACE include)
+target_link_libraries(backlane_repository_network INTERFACE abc_repository)
 
-add_library(backlane_repository_coordinator STATIC
-    src/repository/repository_coordinator.cpp
-    src/repository/plugin_repository_config.cpp
-    src/repository/plugin_list.cpp
-    src/repository/safe_zip.cpp)
-target_include_directories(backlane_repository_coordinator PUBLIC include)
-target_compile_definitions(
-    backlane_repository_coordinator PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_repository_coordinator PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(backlane_repository_coordinator
-    PUBLIC backlane_repository_network backlane_semver backlane_miniz
-        nlohmann_json::nlohmann_json
-    PRIVATE backlane_artifact_crypto backlane_plugin_manifest backlane_plugin_package)
+add_library(backlane_repository_coordinator INTERFACE)
+target_include_directories(backlane_repository_coordinator INTERFACE include)
+target_link_libraries(backlane_repository_coordinator INTERFACE abc_repository)
 
-add_library(backlane_plugin_catalog STATIC src/plugin/plugin_catalog.cpp)
-target_include_directories(backlane_plugin_catalog PUBLIC include)
-target_compile_definitions(
-    backlane_plugin_catalog PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_plugin_catalog PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(
-    backlane_plugin_catalog PUBLIC backlane_plugin_compatibility backlane_plugin_package)
+add_library(backlane_plugin_catalog INTERFACE)
+target_include_directories(backlane_plugin_catalog INTERFACE include)
+target_link_libraries(backlane_plugin_catalog INTERFACE abc_plugin_host backlane_plugin_manifest)
 
-add_library(backlane_plugin_dependency_resolver STATIC src/plugin/plugin_dependency_resolver.cpp)
-target_include_directories(backlane_plugin_dependency_resolver PUBLIC include)
-target_compile_definitions(
-    backlane_plugin_dependency_resolver PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_plugin_dependency_resolver PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(
-    backlane_plugin_dependency_resolver PUBLIC backlane_plugin_catalog)
+add_library(backlane_plugin_dependency_resolver INTERFACE)
+target_include_directories(backlane_plugin_dependency_resolver INTERFACE include)
+target_link_libraries(backlane_plugin_dependency_resolver INTERFACE abc_plugin_host backlane_plugin_manifest)
 
-add_library(backlane_plugin_enablement STATIC src/plugin/plugin_enablement.cpp)
-target_include_directories(backlane_plugin_enablement PUBLIC include)
-target_compile_definitions(
-    backlane_plugin_enablement PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_plugin_enablement PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(backlane_plugin_enablement
-    PUBLIC backlane_plugin_catalog PRIVATE nlohmann_json::nlohmann_json)
+add_library(backlane_plugin_enablement INTERFACE)
+target_include_directories(backlane_plugin_enablement INTERFACE include)
+target_link_libraries(backlane_plugin_enablement INTERFACE abc_plugin_host backlane_plugin_manifest)
 
-add_library(backlane_plugin_native_dependency STATIC src/plugin/plugin_native_dependency.cpp)
-target_include_directories(backlane_plugin_native_dependency PUBLIC include)
-target_compile_definitions(
-    backlane_plugin_native_dependency PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_plugin_native_dependency PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(backlane_plugin_native_dependency PUBLIC Psapi)
+add_library(backlane_plugin_native_dependency INTERFACE)
+target_include_directories(backlane_plugin_native_dependency INTERFACE include)
+target_link_libraries(backlane_plugin_native_dependency INTERFACE abc_plugin_host backlane_plugin_manifest)
 
-add_library(backlane_plugin_shadow STATIC
-    src/plugin/plugin_shadow_store.cpp
-    src/plugin/plugin_file_watcher.cpp
-    src/plugin/plugin_config_watcher.cpp)
-target_include_directories(backlane_plugin_shadow PUBLIC include)
-target_compile_definitions(
-    backlane_plugin_shadow PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_plugin_shadow PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(
-    backlane_plugin_shadow PUBLIC backlane_plugin_catalog backlane_plugin_native_dependency)
+add_library(backlane_plugin_shadow INTERFACE)
+target_include_directories(backlane_plugin_shadow INTERFACE include)
+target_link_libraries(backlane_plugin_shadow INTERFACE abc_plugin_host backlane_plugin_manifest)
 
-add_library(backlane_plugin_runtime STATIC
-    src/plugin/ipc_registry.cpp
-    src/plugin/plugin_scope.cpp
-    src/plugin/plugin_runtime.cpp)
-target_include_directories(backlane_plugin_runtime PUBLIC include)
-target_compile_definitions(
-    backlane_plugin_runtime PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_plugin_runtime PRIVATE /W4 /permissive- /EHsc)
+add_library(backlane_plugin_runtime INTERFACE)
+target_include_directories(backlane_plugin_runtime INTERFACE include)
+target_link_libraries(backlane_plugin_runtime INTERFACE abc_plugin_host backlane_plugin_manifest)
 
-add_library(backlane_mcp_service STATIC src/services/mcp_service.cpp)
-target_include_directories(backlane_mcp_service PUBLIC include)
-target_compile_definitions(backlane_mcp_service PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_mcp_service PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(backlane_mcp_service PUBLIC backlane_plugin_runtime nlohmann_json::nlohmann_json advapi32)
+add_library(backlane_mcp_service INTERFACE)
+target_include_directories(backlane_mcp_service INTERFACE include)
+target_link_libraries(backlane_mcp_service INTERFACE abc_services)
 
-add_library(backlane_ui_resources STATIC
-    src/ui/input_service.cpp
-    src/ui/ui_resource_decoder.cpp
-    src/ui/ui_resource_registry.cpp)
-target_include_directories(backlane_ui_resources PUBLIC include)
-target_compile_definitions(
-    backlane_ui_resources PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_ui_resources PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(backlane_ui_resources PUBLIC backlane_plugin_runtime ole32 shell32)
+add_library(backlane_ui_resources INTERFACE)
+target_include_directories(backlane_ui_resources INTERFACE include)
+target_link_libraries(backlane_ui_resources INTERFACE abc_ui_core)
 
-add_library(backlane_hook_manager STATIC src/hook/hook_manager.cpp)
-target_include_directories(backlane_hook_manager PUBLIC include)
-target_compile_definitions(
-    backlane_hook_manager PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_hook_manager PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(backlane_hook_manager PUBLIC backlane_plugin_runtime)
+add_library(backlane_hook_manager INTERFACE)
+target_include_directories(backlane_hook_manager INTERFACE include)
+target_link_libraries(backlane_hook_manager INTERFACE abc_hook)
 
-add_library(backlane_ui_service STATIC src/ui/ui_service_registry.cpp)
-target_include_directories(backlane_ui_service PUBLIC include)
-target_compile_definitions(
-    backlane_ui_service PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_ui_service PRIVATE /W4 /permissive- /EHsc)
+add_library(backlane_ui_service INTERFACE)
+target_include_directories(backlane_ui_service INTERFACE include)
+target_link_libraries(backlane_ui_service INTERFACE abc_ui)
 
-add_library(backlane_platform_ui_model STATIC src/ui/platform_ui_model.cpp)
-target_include_directories(backlane_platform_ui_model PUBLIC include)
-target_compile_definitions(
-    backlane_platform_ui_model PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_platform_ui_model PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(
-    backlane_platform_ui_model PUBLIC backlane_plugin_dependency_resolver
-    backlane_plugin_enablement backlane_repository_coordinator)
+add_library(backlane_platform_ui_model INTERFACE)
+target_include_directories(backlane_platform_ui_model INTERFACE include)
+target_link_libraries(backlane_platform_ui_model INTERFACE abc_ui)
 
-add_library(backlane_platform_settings STATIC src/ui/platform_settings.cpp)
-target_include_directories(backlane_platform_settings PUBLIC include)
-target_compile_definitions(
-    backlane_platform_settings PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_platform_settings PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(
-    backlane_platform_settings PUBLIC backlane_reliable_storage
-    PRIVATE nlohmann_json::nlohmann_json)
+add_library(backlane_platform_settings INTERFACE)
+target_include_directories(backlane_platform_settings INTERFACE include)
+target_link_libraries(backlane_platform_settings INTERFACE abc_ui)
 
-# Theme layout geometry and parsing. It has no ImGui or D3D dependency so the
-# launcher, the in-game shell and the standalone verification can share it.
-add_library(backlane_platform_ui_layout STATIC src/ui/platform_ui_layout.cpp)
-target_include_directories(backlane_platform_ui_layout PUBLIC include)
-target_compile_definitions(
-    backlane_platform_ui_layout PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_platform_ui_layout PRIVATE /W4 /permissive- /EHsc)
+add_library(backlane_platform_ui_layout INTERFACE)
+target_include_directories(backlane_platform_ui_layout INTERFACE include)
+target_link_libraries(backlane_platform_ui_layout INTERFACE abc_ui)
 
-# First-launch notice: Markdown parser shared by the host and the preview.
-add_library(backlane_platform_notice STATIC src/ui/platform_notice.cpp)
-target_include_directories(backlane_platform_notice PUBLIC include)
-target_compile_definitions(
-    backlane_platform_notice PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_platform_notice PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(backlane_platform_notice PRIVATE winhttp)
-target_link_libraries(
-    backlane_platform_ui_layout PRIVATE nlohmann_json::nlohmann_json)
+add_library(backlane_platform_notice INTERFACE)
+target_include_directories(backlane_platform_notice INTERFACE include)
+target_link_libraries(backlane_platform_notice INTERFACE abc_ui)
 
-add_library(backlane_minhook_backend STATIC src/hook/minhook_backend.cpp)
-target_include_directories(backlane_minhook_backend PUBLIC include)
-target_compile_definitions(
-    backlane_minhook_backend PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_minhook_backend PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(backlane_minhook_backend PUBLIC backlane_hook_manager minhook)
+add_library(backlane_minhook_backend INTERFACE)
+target_include_directories(backlane_minhook_backend INTERFACE include)
+target_link_libraries(backlane_minhook_backend INTERFACE abc_hook)
 
-add_library(backlane_scoped_platform STATIC src/plugin/scoped_platform_services.cpp)
-target_include_directories(backlane_scoped_platform PUBLIC include)
-target_compile_definitions(
-    backlane_scoped_platform PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_scoped_platform PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(
-    backlane_scoped_platform
-    PUBLIC backlane_internal_memory_services backlane_reliable_storage backlane_minhook_backend
-    backlane_signature_updater backlane_web_server
-    PRIVATE nlohmann_json::nlohmann_json nlohmann_json_schema_validator::validator)
+add_library(backlane_scoped_platform INTERFACE)
+target_include_directories(backlane_scoped_platform INTERFACE include)
+target_link_libraries(backlane_scoped_platform INTERFACE abc_plugin_host backlane_plugin_manifest)
 
-add_library(backlane_service_graph STATIC src/runtime/service_graph.cpp)
-target_include_directories(backlane_service_graph PUBLIC include)
-target_compile_definitions(
-    backlane_service_graph PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_service_graph PRIVATE /W4 /permissive- /EHsc)
-target_link_libraries(
-    backlane_runtime_kernel PUBLIC backlane_service_graph backlane_runtime_dispatchers)
+add_library(backlane_service_graph INTERFACE)
+target_include_directories(backlane_service_graph INTERFACE include)
+target_link_libraries(backlane_service_graph INTERFACE abc_runtime)
 
 if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.26")
     set(BACKLANE_COPY_DIR_CMD copy_directory_if_different)
@@ -1028,28 +726,21 @@ add_custom_target(backlane_stage_profiles ALL
 
 # Compile plugin_manager.cpp once and share across backlane_core, backlane_test_host,
 # backlane-platform-preview, and backlane_ui_overlay_fixture (TLS-free for manual-mapped Core).
-add_library(backlane_plugin_manager STATIC src/plugin/plugin_manager.cpp)
-target_include_directories(backlane_plugin_manager PRIVATE include)
-target_compile_definitions(backlane_plugin_manager PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(backlane_plugin_manager PRIVATE /W4 /permissive- /EHsc /utf-8)
-target_link_libraries(backlane_plugin_manager PUBLIC
-    ue5mem_core backlane_plugin_shadow backlane_plugin_dependency_resolver backlane_plugin_enablement
-    backlane_adapter_services backlane_plugin_runtime
-    backlane_structured_logger backlane_scoped_platform backlane_ui_resources backlane_mcp_service
-    backlane_i18n backlane_plugin_profile nlohmann_json::nlohmann_json)
+add_library(backlane_plugin_service_extensions INTERFACE)
+target_include_directories(backlane_plugin_service_extensions INTERFACE include)
+target_link_libraries(backlane_plugin_service_extensions INTERFACE abc_engine_ue5 backlane_plugin_manifest backlane_adapter_services backlane_ui_resources)
+
+add_library(backlane_plugin_manager INTERFACE)
+target_include_directories(backlane_plugin_manager INTERFACE include)
+target_link_libraries(backlane_plugin_manager INTERFACE
+    abc_plugin_host backlane_plugin_service_extensions backlane_ui_resources)
 
 add_library(backlane_core SHARED
     src/runtime/core_main.cpp
-    src/runtime/manual_map_exception.cpp
-    src/ui/platform_host.cpp
+    src/ui/platform_host_page_provider.cpp
+    src/render/platform_bridge.cpp
     "${PLATFORM_UI_RESOURCES_RC}"
-    src/render/dx12/embedded_bridge.cpp
 
-    src/render/dx12/embedded_discovery.cpp
-    src/render/dx12/embedded_input.cpp
-    src/render/dx12/embedded_renderer.cpp
-    src/render/dx12/embedded_ui_resource_render_backend.cpp
-    src/ui/embedded_ui.cpp
 )
 set_target_properties(backlane_core PROPERTIES
     OUTPUT_NAME "Backlane.Core"
@@ -1059,6 +750,7 @@ set_target_properties(backlane_core PROPERTIES
 target_include_directories(backlane_core PRIVATE include src "${GENERATED_DIR}")
 target_compile_definitions(backlane_core PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(backlane_core PRIVATE /W4 /permissive- /EHsc)
+target_link_options(backlane_core PRIVATE /INCLUDE:BacklaneManualMapCxxThrow)
 
 # The Core is manually mapped and cannot use MSVC's loader-managed TLS slot for
 # function-local static guards. These targets initialize their process-scoped
@@ -1070,6 +762,7 @@ set(BACKLANE_MANUAL_MAP_TLS_FREE_TARGETS
     backlane_memory_files
     backlane_core
     backlane_plugin_manager
+    backlane_scoped_platform
     backlane_i18n
     backlane_adapter_services
     backlane_imgui
@@ -1082,16 +775,19 @@ set(BACKLANE_MANUAL_MAP_TLS_FREE_TARGETS
     backlane_repository_configuration
     backlane_repository_index
     backlane_repository_policy
-    backlane_service_graph
     backlane_web_server
     backlane_mcp_service
     nlohmann_json_schema_validator)
 foreach(target IN LISTS BACKLANE_MANUAL_MAP_TLS_FREE_TARGETS)
-    target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/Zc:threadSafeInit->)
+    get_target_property(backlane_tls_target_type ${target} TYPE)
+    if(NOT backlane_tls_target_type STREQUAL "INTERFACE_LIBRARY")
+        target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/Zc:threadSafeInit->)
+    endif()
 endforeach()
 target_link_libraries(
     backlane_core PRIVATE
-    bcrypt d3dcompiler
+    abc_render_common abc_render_dx11 abc_render_dx12
+    bcrypt
     backlane_telemetry
     ue5mem_core backlane_runtime_kernel backlane_imgui backlane_minhook_backend backlane_ui_service
     backlane_platform_ui_model
@@ -1143,7 +839,7 @@ add_custom_command(TARGET backlane_core POST_BUILD
             "$<TARGET_FILE_DIR:backlane_core>/config/themes")
 
 add_library(dwmapi SHARED
-    src/bootstrap/dwmapi/proxy_main.cpp
+    "${ABC_SOURCE_DIR}/core/bootstrap/dwmapi/proxy_main.cpp"
     "${PROXY_CPP}"
     "${PROXY_ASM}"
     "${PROXY_DEF}"
@@ -1244,7 +940,7 @@ if(BACKLANE_BUILD_TEST_FIXTURES)
     target_link_libraries(backlane_d3d12_interop_fixture PRIVATE d3d12 dxgi user32)
     add_test(NAME d3d12_interop COMMAND backlane_d3d12_interop_fixture)
     add_executable(backlane-platform-preview WIN32 apps/platform_preview/main.cpp
-        src/ui/platform_host.cpp
+        src/ui/platform_host_page_provider.cpp
         "${PLATFORM_UI_RESOURCES_RC}")
     set_target_properties(backlane-platform-preview PROPERTIES
         OUTPUT_NAME "backlane-platform-preview")
@@ -1260,7 +956,9 @@ if(BACKLANE_BUILD_TEST_FIXTURES)
     add_dependencies(backlane-platform-preview backlane_stage_profiles)
 endif()
 
-include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/launcher_archive.cmake")
+add_library(backlane_launcher_archive INTERFACE)
+target_include_directories(backlane_launcher_archive INTERFACE include)
+target_link_libraries(backlane_launcher_archive INTERFACE abc_launcher)
 
 add_executable(backlane_launcher WIN32
     apps/launcher/main.cpp
@@ -1691,4 +1389,9 @@ endif()
 
 if(BACKLANE_BUILD_TEST_FIXTURES AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.temp/verification.cmake")
     include("${CMAKE_CURRENT_SOURCE_DIR}/.temp/verification.cmake")
+endif()
+
+# Shared UI tables now live outside the renderer archive.
+if(TARGET backlane_test_host)
+    target_link_libraries(backlane_test_host PRIVATE abc_ui)
 endif()

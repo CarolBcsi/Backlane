@@ -1,3 +1,4 @@
+/* AUTO-GENERATED from ABCFramework/sdk/templates/services/ui_resources.h.in - DO NOT EDIT DIRECTLY */
 #pragma once
 
 #include "backlane/sdk/base.h"
@@ -8,8 +9,10 @@
 #define BACKLANE_FONT_SERVICE_V1_VERSION 1u
 #define BACKLANE_TEXTURE_SERVICE_V1_ID "backlane.texture"
 #define BACKLANE_TEXTURE_SERVICE_V1_VERSION 1u
+#if 1
 #define BACKLANE_GPU_TEXTURE_SERVICE_V1_ID "backlane.texture.gpu"
 #define BACKLANE_GPU_TEXTURE_SERVICE_V1_VERSION 1u
+#endif
 #define BACKLANE_INPUT_SERVICE_V1_ID "backlane.input"
 #define BACKLANE_INPUT_SERVICE_V1_VERSION 1u
 
@@ -164,8 +167,10 @@ typedef enum BacklaneHotkeyFlagsV1 {
     BACKLANE_HOTKEY_V1_ALLOW_EXTRA_MODIFIERS = 1u << 0u,
     BACKLANE_HOTKEY_V1_ALLOW_WHILE_UI_CAPTURED = 1u << 1u,
     BACKLANE_HOTKEY_V1_ONLY_WHILE_UI_CAPTURED = 1u << 2u,
+#if 1
     // While the host UI is open, reserve matching key messages instead of forwarding them to the game.
     BACKLANE_HOTKEY_V1_CONSUME_GAME_INPUT = 1u << 3u
+#endif
 } BacklaneHotkeyFlagsV1;
 
 typedef void (BACKLANE_CALL *BacklaneHotkeyCallbackV1)(
@@ -227,6 +232,7 @@ typedef struct BacklaneTextureServiceV1 {
         float height, uint32_t tint_rgba);
 } BacklaneTextureServiceV1;
 
+#if 1
 // Imports a shader-readable D3D12 texture on the current graphics
 // adapter. No pixels cross the CPU and no GPU completion wait is performed.
 // The producer must order writes before sampling on the host graphics queue,
@@ -256,6 +262,8 @@ typedef enum BacklaneGpuTextureFlagsV1 {
     // Producer leaves this texture readable by both pixel and compute shaders.
     BACKLANE_GPU_TEXTURE_V1_ALL_SHADER_STAGES = 1u << 1u
 } BacklaneGpuTextureFlagsV1;
+
+#endif
 
 typedef struct BacklaneInputServiceV1 {
     uint32_t struct_size;

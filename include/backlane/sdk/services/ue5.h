@@ -1,3 +1,4 @@
+// AUTO-GENERATED from ABCFramework/sdk/templates/; edit the template instead.
 #pragma once
 #include "backlane/sdk/base.h"
 #define BACKLANE_UE5_BUILD_SERVICE_V1_ID "backlane.ue5.build"

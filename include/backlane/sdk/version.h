@@ -1,3 +1,4 @@
+/* AUTO-GENERATED from ABCFramework/sdk/templates/version.h.in - DO NOT EDIT DIRECTLY */
 #pragma once
 
 #if defined(BACKLANE_USE_CONFIGURED_VERSION)

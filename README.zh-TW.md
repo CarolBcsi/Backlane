@@ -13,11 +13,11 @@
 </p>
 
 <p align="center">
-  <a href="docs/user-guide/README.md">使用者文件</a> ·
-  <a href="docs/user-guide/third-party-plugins.md">第三方插件</a> ·
-  <a href="docs/developer-guide/README.md">開發者文件</a> ·
-  <a href="docs/api-reference/README.md">API 參考</a> ·
-  <a href="docs/user-guide/quickstart.md">快速上手</a>
+  <a href="docs/zh-TW/user-guide/README.md">使用者文件</a> ·
+  <a href="docs/zh-TW/user-guide/third-party-plugins.md">第三方插件</a> ·
+  <a href="docs/zh-TW/developer-guide/README.md">開發者文件</a> ·
+  <a href="docs/zh-TW/api-reference/README.md">API 參考</a> ·
+  <a href="docs/zh-TW/user-guide/quickstart.md">快速上手</a>
 </p>
 
 <p align="center">

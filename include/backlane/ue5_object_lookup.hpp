@@ -1,24 +1,11 @@
 #pragma once
-
+#include <abc/ue5/object_lookup.hpp>
 #include "backlane/symbol_resolver.hpp"
-
-#include <cstdint>
-#include <functional>
-#include <string_view>
-
 namespace backlane {
-
-inline constexpr std::string_view kUe5ObjectFindFeature = "ue5.object-find";
-inline constexpr std::string_view kUe5StaticFindObjectSymbol = "ue5.StaticFindObject";
-inline constexpr std::string_view kUe5StaticFindObjectAbiValidator =
-    "ue5-static-find-object-abi-v1";
-
-using Ue5ObjectLookup = std::function<std::uintptr_t(const wchar_t* full_path)>;
-
-void RegisterUe5ObjectLookupValidator(FeatureLayoutValidatorRegistry& validators);
-[[nodiscard]] Ue5ObjectLookup CreateUe5ObjectLookup(
-    const BuildProfile& profile,
-    const ProfileResolutionSnapshot& resolution,
-    const SymbolMemory& memory);
-
-}  // namespace backlane
+using abc::ue5::Ue5ObjectLookup;
+using abc::ue5::kUe5ObjectFindFeature;
+using abc::ue5::kUe5StaticFindObjectAbiValidator;
+using abc::ue5::kUe5StaticFindObjectSymbol;
+inline void RegisterUe5ObjectLookupValidator(FeatureLayoutValidatorRegistry& validators) { abc::ue5::RegisterUe5ObjectLookupValidator(validators, abc::ue5::Ue5EnginePolicy{}); }
+inline Ue5ObjectLookup CreateUe5ObjectLookup(const BuildProfile& profile, const ProfileResolutionSnapshot& resolution, const SymbolMemory& memory) { return abc::ue5::CreateUe5ObjectLookup(profile,resolution,memory,abc::ue5::Ue5EnginePolicy{}); }
+}

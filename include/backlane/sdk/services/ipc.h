@@ -1,3 +1,4 @@
+/* AUTO-GENERATED from ABCFramework/sdk/templates/services/ipc.h.in - DO NOT EDIT DIRECTLY */
 #pragma once
 
 #include "backlane/sdk/base.h"

@@ -198,8 +198,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     diagnostics.settings_record_route = [settings](const std::string_view route) {
         return settings->RecordLastRoute(route);
     };
-    diagnostics.settings_record_notice = [settings](const std::uint32_t version) {
-        return settings->RecordNoticeAcceptance(version);
+    diagnostics.settings_record_notice_scroll = [settings](const std::uint32_t version) {
+        return settings->RecordNoticeScrollCompletion(version);
     };
     const auto configuration = root / L"backlane.ini";
     auto controls = std::make_shared<PreviewControls>();
