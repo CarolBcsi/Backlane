@@ -26,11 +26,11 @@ Ue5CompatibilitySnapshot BuildUe5CompatibilitySnapshot(
 std::shared_ptr<abc::IPlatformHostPageProvider> CreateProductPlatformHostPageProvider(
     std::function<Ue5CompatibilitySnapshot()> compatibility) {
     abc::ue5::CompatibilityPageOptions options;
-    options.labels = {MessageId::ShellRouteNteCompatibility, MessageId::DeveloperPanelNteProfile,
-        {MessageId::CommonUnknown, MessageId::NteLevelCoreOnly,
-            MessageId::NteLevelPartial, MessageId::NteLevelSupported}};
+    options.labels = {MessageId::ShellRouteUe5Compatibility, MessageId::DeveloperPanelUe5Profile,
+        {MessageId::CommonUnknown, MessageId::Ue5LevelCoreOnly,
+            MessageId::Ue5LevelPartial, MessageId::Ue5LevelSupported}};
     for (const auto feature : kRequiredFeatures) options.required_features.emplace_back(feature);
-    options.missing_provider_reason = "NTE compatibility provider is not published by this host";
+    options.missing_provider_reason = "UE5 compatibility provider is not published by this host";
     options.features_table_id = "PlatformNteFeatures";
     options.build_table_id = "PlatformNteBuild";
     options.columns_table_id = "PlatformDeveloperNteColumns";

@@ -6,7 +6,7 @@ abc::ue5::PakModCatalogPolicy BuildPolicy() {
     PakModCatalogPolicy result;
     result.settings_mutex_prefix = L"Local\\Backlane.PakSettings.";
     result.settings = {false, false};
-    result.layout.folders = {"paks",      "content",  "ht",   "windowsnoeditor", "logicmods",
+    result.layout.folders = {"paks", "content", "silverpalace", "logicmods",
                              "paks_mods", "binaries", "data", "config"};
     result.layout.shipped_files = {"mod.json", "backlane-source.json", "mod-notes.json"};
     result.container_format.extension = ".anomod";
